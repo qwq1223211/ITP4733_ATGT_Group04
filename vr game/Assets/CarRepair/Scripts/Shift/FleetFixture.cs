@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using TMPro;
+using UnityEngine;
+using UnityEngine.XR.Interaction.Toolkit.Interactables;
+
+namespace CarRepair
+{
+    public abstract class FleetFixture : WorkshopJob
+    {
+        protected WorkshopShift shift;
+        protected static readonly Color Iron = new Color32(57,69,72,255);
+        protected static readonly Color Recess = new Color32(34,40,39,255);
+        protected static readonly Color Alloy = new Color32(176,185,176,255);
+        protected static readonly Color Amber = new Color32(223,154,59,255);
+        protected static readonly Color Teal = new Color32(56,132,124,255);
+        protected static readonly Color Red = new Color32(163,70,51,255);
+        protected static readonly Color Green = new Color32(110,202,135,255);
+        readonly List<GameObject> owned = new List<GameObject>();
+
+        Transform actionSign;
+        TextMeshPro actionText;
+        protected abstract string ActionText(Transform target);
+
+        protected void LateUpdate()
+        {
+            var target=shift && !shift.Paused && !shift.PanelOpen ? HintAnchor : null;
+            var head=shift && shift.Player ? shift.Player.Head : null;
+            if (!target || !head)
+            {
+                if (actionSign) actionSign.gameObject.SetActive(false);
+                return;
+            }
+            if (!actionSign)
+            {
+                actionSign=Own(transform,"Part action",Vector3.zero);
+                var plate=Box(actionSign,"Action plate",Vector3.zero,V(.235f,.045f,.003f),Iron);
+                plate.GetComponent<Collider>().enabled=false;
+                var marker=Box(actionSign,"Target marker",V(0,-.025f,0),V(.011f,.011f,.003f),Amber);
+                marker.transform.localRotation=Quaternion.Euler(0,0,45);
+                marker.GetComponent<Collider>().enabled=false;
+                actionText=Text(actionSign,"",V(0,0,-.0025f),.023f);
+            }
+            actionSign.gameObject.SetActive(true);
+            var forward=target.position-head.position;
+            if (forward.sqrMagnitude<.0001f) return;
+            actionSign.position=target.position+Vector3.up*.078f-forward.normalized*.065f;
+            actionSign.rotation=Quaternion.LookRotation(actionSign.position-head.position,Vector3.up);
+            var next=ActionText(target);
+            if (actionText.text!=next) actionText.text=next;
+        }
+
+        protected static Vector3 V(float x,float y,float z) => new Vector3(x,y,z);
+        protected static Transform Node(Transform parent,string name, Vector3 p) => WorkshopProps.Node(parent,name,p).transform;
+        protected Transform Own(Transform parent,string name,Vector3 p)
+        {
+            var node = Node(parent,name,p);
+            owned.Add(node.gameObject);
+            return node;
+        }
+
+        protected virtual void OnDisable()
+        {
+            for (int i=owned.Count-1;i>=0;i--)
+                if (owned[i]) { owned[i].SetActive(false); Destroy(owned[i]); }
+            owned.Clear();
+        }
+
+        protected static GameObject Box(Transform p,string name,Vector3 at,Vector3 size,Color color) =>
+            WorkshopProps.Box(p,name,at,size,color);
+        protected static GameObject Disc(Transform p,string name,Vector3 at,float diameter,float depth,Color color)
+        {
+            var g=WorkshopProps.Cylinder(p,name,at,V(diameter,depth*.5f,diameter),color);
+            g.transform.localRotation=Quaternion.Euler(90,0,0);
+            return g;
+        }
+        protected static Transform Rod(Transform parent,string name,Vector3 a,Vector3 b,float width,float height,Color color)
+        {
+            var rod=Box(parent,name,(a+b)*.5f,V(width,height,(b-a).magnitude),color).transform;
+            rod.localRotation=Quaternion.LookRotation(b-a);
+            return rod;
+        }
+        protected static TextMeshPro Text(Transform p,string s,Vector3 at,float height) => WorkshopProps.Label(p,s,at,height);
+        protected static void Tint(GameObject g,Color c) => g.GetComponent<Renderer>().sharedMaterial=WorkshopProps.Finish(c);
+        protected static GameObject Key(Transform p,string name,Vector3 at,Vector3 size,Color color,Action action)
+        {
+            var go=Box(p,name,at,size,color);
+            WorkshopProps.Button(go,action);
+            return go;
+        }
+        protected static WorkshopGrab Pickable(Transform root,Collider grip,Action<WorkshopGrab> released)
+        {
+            // XRI builds its collider registration in OnEnable. Keep separately operable child controls out.
+            root.gameObject.SetActive(false);
+            var g=WorkshopProps.Grab(root.gameObject,released);
+            g.colliders.Clear();
+            g.colliders.Add(grip);
+            root.gameObject.SetActive(true);
+            return g;
+        }
+        protected static float Distance(Transform a,Transform b) => Vector3.Distance(a.position,b.position);
+        protected void Click(Transform at) { if (shift.Player) shift.Player.Pulse(at,.29f,.04f); }
+        protected void Fail(string key,string explanation) => shift.ReportAttempt(key,explanation);
+
+    }
+
+    // A stationary control uses the wrist and hand position, and never continues a gesture across tracking loss.
+    internal sealed class FleetTurn
+    {
+        readonly XRSimpleInteractable grip;
+        readonly Transform axis;
+        Transform lastHand;
+        Quaternion previous;
+        Vector3 previousOffset;
+        int epoch;
+
+        internal FleetTurn(GameObject handle,Transform axis)
+        {
+            this.axis=axis;
+            grip=handle.AddComponent<XRSimpleInteractable>();
+        }
+        internal bool Held => grip && grip.isSelected;
+        internal float Read(WorkshopPlayer player)
+        {
+            if (!Held || !player) { lastHand=null; return 0; }
+            var hand=grip.interactorsSelecting[0].transform;
+            if (!player.HandOperational(hand)) { lastHand=null; return 0; }
+            var normal=axis.forward;
+            var offset=Vector3.ProjectOnPlane(hand.position-axis.position,normal);
+            float delta=0;
+            if (hand==lastHand && epoch==player.TrackingEpoch)
+            {
+                var diff=hand.rotation*Quaternion.Inverse(previous);
+                diff.ToAngleAxis(out float angle,out var direction);
+                if (angle>180) angle-=360;
+                float twist=direction.sqrMagnitude>.0001f ? angle*Vector3.Dot(direction,normal) : 0;
+                float orbit=offset.magnitude>.055f && previousOffset.magnitude>.055f ?
+                    Vector3.SignedAngle(previousOffset,offset,normal) : 0;
+                delta=Mathf.Clamp(Mathf.Abs(orbit)>Mathf.Abs(twist)?orbit:twist,-35,35);
+            }
+            lastHand=hand; epoch=player.TrackingEpoch; previous=hand.rotation; previousOffset=offset;
+            return delta;
+        }
+    }
+}

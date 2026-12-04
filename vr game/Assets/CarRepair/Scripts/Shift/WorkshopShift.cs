@@ -1,0 +1,495 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.XR.Interaction.Toolkit.Interactors;
+
+namespace CarRepair
+{
+    [DefaultExecutionOrder(120)]
+    public sealed class WorkshopShift : MonoBehaviour
+    {
+        internal enum Page { Work, Stations, Controls, Settings, Pause, RestartJob, RestartShift, Tickets, Receipt, TicketDetails, Inspect, Details, Position }
+        internal static readonly string[] Vehicles = { "Ashford64 sedan", "City hatchback", "Service van", "Returning sedan" };
+        internal static readonly string[] Complaints = { "Wash and service the Ashford64", "Blower cuts out at speed 2", "Rear tire loses pressure", "Engine rattle and fresh oil" };
+        ShiftRun run = new ShiftRun();
+        PartAudio vehicleAudio;
+        float repairSeconds;
+        int initialErrors, installAttempts;
+        internal void RecordInstallAttempt() => installAttempts++;
+
+        readonly Dictionary<string,int> failures = new Dictionary<string,int>();
+        public Transform Bench { get; private set; }
+        public Transform Bay { get; private set; }
+        public Transform TravelKey => board ? board.TravelKey : null;
+        public Transform Cart { get; private set; }
+
+        Transform legacySedan, legacyContactRoot;
+        bool legacyContactsEnabled;
+        AshfordServiceCar parkedAshford;
+        Vector3 firstSedanHome;
+        Quaternion firstSedanHeading;
+        internal AshfordServiceCar FirstCar { get; private set; }
+        public Transform Sedan => FirstCar ? FirstCar.Frame : legacySedan;
+        public WorkshopPlayer Player { get; private set; }
+        public WorkshopJob ActiveJob { get; private set; }
+        public ServiceStation Station { get; private set; }
+        public bool Paused { get; private set; }
+        public bool PanelOpen => View != Page.Work && View != Page.Inspect;
+        internal bool MenuVisible => board && board.MenuVisible;
+        internal ShiftRun Run => run;
+        internal Page View { get; private set; }
+        internal int LastJob { get; private set; }
+        internal string Objective { get; private set; }
+        internal string Hint { get; private set; }
+        internal string Evidence { get; private set; }
+        internal string Notice { get; private set; }
+        internal bool Tips { get; private set; } = true;
+        internal bool ShowingHint { get; private set; }
+        internal WorkshopInspection Inspection { get; private set; }
+        internal string[] Receipts { get; private set; } = new string[4];
+        WorkshopBoard board;
+        WorkshopMotionHint motionHint;
+        GameObject jobRoot;
+        Vector3 landing, facing, bayHome;
+        float noticeUntil;
+        bool starting, otherFender;
+        string lastLessonAction;
+
+        void Start()
+        {
+            parkedAshford = FindObjectOfType<AshfordServiceCar>();
+            var vehicle = parkedAshford ? parkedAshford.transform.parent.GetComponentInChildren<ServiceVehicle>(true) :
+                FindObjectOfType<ServiceVehicle>(true);
+            if (!vehicle) { Debug.LogError("Workshop shift requires its service sedan in the scene."); enabled = false; return; }
+            legacySedan = vehicle.transform;
+            legacyContactRoot = legacySedan.parent.Find("Repair contact surfaces");
+            legacyContactsEnabled = legacyContactRoot && legacyContactRoot.gameObject.activeSelf;
+            firstSedanHome = parkedAshford ? parkedAshford.Frame.position : legacySedan.position - Vector3.up * AshfordServiceCar.TrackOffset;
+            firstSedanHeading = parkedAshford ? parkedAshford.Frame.rotation : legacySedan.rotation;
+            vehicleAudio = vehicle.GetComponent<PartAudio>();
+            var props = Sedan.parent;
+            while (props && !props.Find("Repair parts cart")) props = props.parent;
+            if (!props) { Debug.LogError("Workshop shift could not find the parts cart."); enabled = false; return; }
+            Cart = props.Find("Repair parts cart");
+            // The original display wrench occupied the same patch of wood as the working vise.
+            var displayWrench = props.parent ? props.parent.Find("Wrench") : null;
+            if (displayWrench) displayWrench.gameObject.SetActive(false);
+            Bay = Anchor("Vehicle bay origin", new Vector3(Sedan.position.x, 0, Sedan.position.z), 0);
+            bayHome=Bay.position;
+            Bench = Anchor("Worktop origin",new Vector3(-5.9f,.94f,.8f),-90);
+            DisableLegacyValveCoverTask();
+            Player = gameObject.AddComponent<WorkshopPlayer>();
+            Player.Initialize(this);
+            Inspection = gameObject.AddComponent<WorkshopInspection>();
+            board = gameObject.AddComponent<WorkshopBoard>();
+            board.Initialize(this);
+            motionHint=gameObject.AddComponent<WorkshopMotionHint>();
+            gameObject.AddComponent<WorkshopVisualGuide>().Initialize(this);
+            BeginJob(0, true);
+            WorkshopFieldCheck.Attach(this);
+            Debug.Log("Workshop shift ready | Ashford64 | Hood | "+(UnityEngine.XR.XRSettings.isDeviceActive?"XR active":"Desktop view"));
+        }
+
+        Transform Anchor(string title, Vector3 world, float yaw)
+        {
+            var point = WorkshopProps.Node(transform, title, Vector3.zero).transform;
+            point.SetPositionAndRotation(world,Quaternion.Euler(0,yaw,0));
+            return point;
+        }
+
+        void DisableLegacyValveCoverTask()
+        {
+            foreach (var panel in FindObjectsOfType<RepairTaskPanel>(true))
+            {
+                panel.HideMarker();
+                panel.gameObject.SetActive(false);
+            }
+            foreach (var old in FindObjectsOfType<RepairWorkstation>(true)) old.enabled = false;
+            foreach (var old in Sedan.GetComponentsInChildren<MonoBehaviour>(true))
+                if (old is RepairTask || old is PartSocket || old is RepairPart || old is HoodLatch || old is ServiceWheel) old.enabled = false;
+            foreach (var old in FindObjectsOfType<RepairPart>(true))
+                if (old.Kind == RepairPart.PartKind.ServiceableCover && !old.transform.IsChildOf(Sedan)) old.gameObject.SetActive(false);
+            foreach (var name in new[]{"Old cover tray","New cover tray"}) { var tray = Cart.Find(name); if (tray) tray.gameObject.SetActive(false); }
+        }
+
+        internal void BeginJob(int index, bool guided = false)
+        {
+            if (!run.CanBegin(index)) return;
+            starting = true;
+            ClearJob();
+            ReplaceFirstCar(index);
+            run.Begin(index);
+            repairSeconds=0;
+            initialErrors=vehicleAudio ? vehicleAudio.ErrorCount : 0;
+            installAttempts=0;
+            LastJob = index;
+            Bay.position=bayHome+(index==1 ? Vector3.forward*.95f : Vector3.zero);
+            otherFender = false;
+            SetPause(false);
+            View = Page.Work;
+            Objective = Complaints[index];
+            Hint = Evidence = Notice = null;
+            failures.Clear();
+            ShowingHint = false;
+
+            jobRoot = WorkshopProps.Node(transform,Vehicles[index] + " work order",Vector3.zero);
+            Type[] jobs = { typeof(FirstSedanJob), typeof(CabinJob), typeof(WheelJob), typeof(CoverJob) };
+            ActiveJob = (WorkshopJob)jobRoot.AddComponent(jobs[index]);
+            Station = index == 1 ? ServiceStation.Cabin :
+                index == 2 ? ServiceStation.Lift : ServiceStation.Hood;
+            ParkCart(Station);
+            ActiveJob.Begin(this,guided);
+            starting = false;
+            Land(Station);
+        }
+
+        void ReplaceFirstCar(int ticket)
+        {
+            if (FirstCar)
+            {
+                FirstCar.gameObject.SetActive(false);
+                Destroy(FirstCar.gameObject);
+                FirstCar = null;
+            }
+            legacySedan.gameObject.SetActive(ticket == 3);
+            if (legacyContactRoot) legacyContactRoot.gameObject.SetActive(ticket != 0 && legacyContactsEnabled);
+            vehicleAudio = legacySedan.GetComponent<PartAudio>();
+            if (ticket != 0) return;
+
+            if (parkedAshford)
+            {
+                FirstCar = parkedAshford;
+                parkedAshford = null;
+            }
+            else
+            {
+                var instance = Instantiate(FleetVehicleLibrary.Load().firstSedan, firstSedanHome, firstSedanHeading);
+                instance.name = "Ashford64 - First ticket";
+                instance.transform.SetParent(legacySedan.parent, true);
+                FirstCar = instance.AddComponent<AshfordServiceCar>();
+            }
+            FirstCar.Bind(vehicleAudio);
+            vehicleAudio = FirstCar.GetComponent<PartAudio>();
+            Physics.SyncTransforms();
+        }
+
+        void ClearJob()
+        {
+            if(motionHint) motionHint.Stop();
+            Inspection?.Close();
+            foreach (var hand in FindObjectsOfType<WorkshopHandInteractor>())
+                if (hand && hand.hasSelection && hand.interactionManager) hand.interactionManager.CancelInteractorSelection((IXRSelectInteractor)hand);
+            Player.ResetTools();
+            if (jobRoot) { jobRoot.SetActive(false); Destroy(jobRoot); }
+            ActiveJob = null;
+            jobRoot = null;
+        }
+
+        public void SetInstruction(string objective,string hint,string evidence = null)
+        {
+            bool changed = Objective != objective;
+            if (!changed && Hint == hint && (evidence == null || Evidence == evidence)) return;
+            Objective = objective;
+            Hint = hint;
+            if (evidence != null) Evidence = evidence;
+            if (changed) { ShowingHint = false; Notice = null; failures.Clear(); }
+            if (!starting) board?.Refresh();
+        }
+
+        public void SetVerified(bool value)
+        {
+            if (run.Verified == value) return;
+            run.Verify(run.Ticket,value);
+            if (!starting) board?.Refresh();
+        }
+
+        public void ReportAttempt(string key,string explanation)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            failures.TryGetValue(key,out int count);
+            failures[key] = count + 1;
+            if (count == 1 && Tips)
+            {
+                ShowingHint = true;
+                motionHint.Play(ActiveJob);
+                Inform(explanation);
+            }
+        }
+
+        internal void Inform(string message)
+        {
+            Notice = message;
+            noticeUntil = Time.unscaledTime + 9f;
+            board?.Refresh();
+        }
+
+        void Update()
+        {
+            if(ActiveJob && !Paused && !Player.Suspended) repairSeconds+=Time.unscaledDeltaTime;
+            if(ActiveJob && ActiveJob.TryLesson(out var lesson) && lastLessonAction!=lesson.Action)
+            {
+                lastLessonAction=lesson.Action;
+                board.Refresh();
+            }
+            if (Notice != null && Time.unscaledTime >= noticeUntil)
+            { Notice = null; board.Refresh(); }
+        }
+
+        public void ShowHint()
+        {
+            if (Paused || !ActiveJob) return;
+            if (View != Page.Work) Open(Page.Work);
+            if (ActiveJob is FirstSedanJob first) { first.RequestGuidance(); return; }
+            ShowingHint = true;
+            if (ActiveJob is SedanMountJob sedan) sedan.RequestHelp();
+            motionHint.Play(ActiveJob);
+            board.Refresh();
+        }
+
+        internal void ToggleTips() { Tips = !Tips; ShowingHint = false; motionHint.Stop(); board.Refresh(); }
+        public void ToggleMenu()
+        {
+            if (Paused) { Open(Page.Pause); return; }
+            Open(PanelOpen && View!=Page.Receipt ? ActiveJob ? Page.Work : Page.Receipt : Page.Stations);
+        }
+
+        public void TogglePause()
+        {
+            SetPause(!Paused);
+            Open(Paused ? Page.Pause : ActiveJob ? Page.Work : Page.Receipt);
+        }
+
+        void SetPause(bool value)
+        {
+            Paused = value;
+            Time.timeScale = value ? 0f : 1f;
+        }
+
+        void OnDestroy()
+        {
+            if (FirstCar) Destroy(FirstCar.gameObject);
+            if (Paused) Time.timeScale = 1f;
+        }
+
+        internal void Open(Page page)
+        {
+            if (page == Page.Pause && !Paused) SetPause(true);
+            if (page != Page.Inspect) Inspection.Close();
+            else if (!ActiveJob || !ActiveJob.InspectTarget) { Inform("Place a workpiece in view first."); return; }
+            if(View!=page) Notice=null;
+            bool wasOverlay = PanelOpen;
+            View = page;
+            if(PanelOpen) motionHint.Stop();
+            if (page == Page.Inspect) Inspection.Show(ActiveJob.InspectTarget);
+            board.PositionForView(landing,facing,PanelOpen, !wasOverlay || page==Page.Pause);
+            Player.GateInputs();
+            board.Refresh();
+        }
+
+        internal void Back()
+        {
+            Open(Paused ? Page.Pause : ActiveJob ? Page.Work : Page.Receipt);
+        }
+
+        public bool CloseInspect()
+        {
+            if (View != Page.Inspect) return false;
+            Back();
+            return true;
+        }
+
+        public bool IsPanelControl(Transform control) => board && control && board.Owns(control);
+
+        internal bool Available(ServiceStation station)
+        {
+            if (station == ServiceStation.Desk) return true;
+            if (!ActiveJob) return false;
+            if (ActiveJob is FirstSedanJob || ActiveJob is SedanMountJob) return station==ServiceStation.Hood;
+            return station == ServiceStation.Bench || (run.Job == 1 ? station == ServiceStation.Cabin :
+                run.Job == 3 ? station == ServiceStation.Hood || station == ServiceStation.Cabin :
+                run.Job == 2 ? station == ServiceStation.Lift || station == ServiceStation.Wheel : station == ServiceStation.Hood);
+        }
+
+        bool TravelBlocked => Player.BusyHands || !Player.ToolsStowed || (ActiveJob && !ActiveJob.CanTravel);
+
+        public void GoTo(ServiceStation station)
+        {
+            if (Paused || !Available(station)) return;
+            string issue=ActiveJob ? ActiveJob.TravelIssue(station) : null;
+            if(issue!=null) { Back(); Inform(issue); motionHint.Play(ActiveJob); return; }
+            if (TravelBlocked)
+            { Inform("Put the part on its carrier and return your tools before moving."); return; }
+            Land(station);
+        }
+
+        internal void Recenter()
+        {
+            if (TravelBlocked) { Inform("Free both hands and wait for the equipment to stop before resetting your stance."); return; }
+            Land(Station);
+        }
+
+        void Land(ServiceStation station)
+        {
+            Station = station;
+            motionHint.Stop();
+            Inspection.Close();
+            View = ActiveJob ? Page.Work : Page.Receipt;
+            ParkCart(station);
+            ActiveJob?.OnStationChanged(station);
+            PoseFor(station,out landing,out facing);
+            ApplyStationPose();
+        }
+
+        void ApplyStationPose()
+        {
+            Player.Travel(landing,facing);
+            board.PositionForView(landing,facing,false,true);
+            Inspection.FrameStation(Station,Bench,Bay);
+            board.Refresh();
+        }
+
+        void ParkCart(ServiceStation station)
+        {
+            Vector3 position;
+            Quaternion rotation = Quaternion.identity;
+            if (station == ServiceStation.Bench)
+                position = new Vector3(-5.03f,0,run.Job == 2 ? -.32f : -.10f);
+            else if(station==ServiceStation.Hood && ActiveJob is FirstSedanJob)
+            {
+                position=Bay.position+new Vector3(-1.80f,0,-1.08f);
+                rotation=Quaternion.Euler(0,90,0);
+            }
+            else if (station == ServiceStation.Hood && ActiveJob && ActiveJob.HoodTarget)
+            {
+                PoseFor(station,out var floor,out var forward);
+                Bounds chassis = Sedan.GetComponent<BoxCollider>().bounds;
+                if (Mathf.Abs(forward.z) > .8f)
+                {
+                    // At the nose, park across the car, with the tray facing the mechanic.
+                    var across = Vector3.Cross(Vector3.up,forward);
+                    position = floor + across * .88f - forward * .16f;
+                    rotation = Quaternion.LookRotation(-across);
+                }
+                else
+                {
+                    float side = Mathf.Sign(floor.x - chassis.center.x);
+                    float end = Mathf.Sign(floor.z - chassis.center.z);
+                    position = new Vector3(chassis.center.x + side * (chassis.extents.x + .43f),0,floor.z + end * .98f);
+                    rotation = Quaternion.LookRotation(Vector3.back * end);
+                }
+            }
+            else if (station == ServiceStation.Cabin)
+                position = Bay.position + new Vector3(1.94f,0,.08f);
+            else if (station == ServiceStation.Lift || station == ServiceStation.Wheel)
+                position = Bay.position + new Vector3(1.39f,0,-2.58f);
+            else
+                position = Bay.position + new Vector3(-1.44f,0,-2.55f);
+            Cart.SetPositionAndRotation(position,rotation);
+        }
+
+        void PoseFor(ServiceStation station,out Vector3 p,out Vector3 forward)
+        {
+            p = Bay.position;
+            forward = Vector3.left;
+            switch (station)
+            {
+                case ServiceStation.Bench: p = Bench.position + Vector3.right*.64f; break;
+                case ServiceStation.Cabin: p += new Vector3(1.22f,0,.075f); break;
+                case ServiceStation.Wheel: p += new Vector3(1.57f,0,-1.25f); break;
+                case ServiceStation.Lift: p += new Vector3(2.02f,0,.24f); forward = new Vector3(-.42f,0,-.24f); break;
+                case ServiceStation.Desk: p = new Vector3(-2.85f,0,-3.7f); forward = Vector3.forward; break;
+                case ServiceStation.Hood:
+                    if(ActiveJob is FirstSedanJob)
+                    {
+                        p=new Vector3(5.05f,0,-5.16f);
+                        forward=new Vector3(-1,0,.30f);
+                        break;
+                    }
+                    var latch = Sedan.GetComponentInChildren<HoodLatch>(true);
+                    var target = ActiveJob ? ActiveJob.HoodTarget : null;
+                    var point = target ? target.position : latch ? latch.transform.position : Bay.position + Vector3.back*2f;
+                    if (latch && Vector3.Distance(point,latch.transform.position) < .40f)
+                    {
+                        forward = Vector3.ProjectOnPlane(Bay.position - latch.transform.position,Vector3.up).normalized;
+                        p = point - forward*.47f;
+                    }
+                    else
+                    {
+                        float side = point.x < Bay.position.x ? -1f : 1f;
+                        if (Mathf.Abs(point.x-Bay.position.x)<.12f) side = -1f;
+                        if (otherFender) side = -side;
+                        var chassis=Sedan.GetComponent<BoxCollider>().bounds;
+                        p = new Vector3(chassis.center.x+side*(chassis.extents.x+.13f),0,point.z);
+                        forward = point-p;
+                    }
+                    break;
+            }
+            p.y = 0;
+            forward.y = 0;
+            forward.Normalize();
+        }
+
+        public void OtherFender()
+        {
+            if (Station != ServiceStation.Hood || Paused) return;
+            if (TravelBlocked) { Inform("Stow loose parts on the cart and return both tools to the belt."); return; }
+            otherFender = !otherFender;
+            Land(Station);
+        }
+
+        internal void ApproachCart()
+        {
+            if (!ActiveJob || Paused) return;
+            if (TravelBlocked) { Inform("Stow loose parts on the cart and return both tools to the belt."); return; }
+            Inspection.Close();
+            View = Page.Work;
+            PoseFor(Station,out var floor,out _);
+            // Stand outside the nearest side of the full rectangular counter, including its long ends.
+            var local = Cart.InverseTransformPoint(floor);
+            bool longSide = Mathf.Abs(local.x) / .36f > Mathf.Abs(local.z) / .60f;
+            if (Station == ServiceStation.Hood || Station == ServiceStation.Bench) longSide = false;
+            if (Station == ServiceStation.Bench && run.Job == 2) { longSide = true; local.x = .36f; }
+            var outward = longSide ? Vector3.right * (local.x < 0 ? -1 : 1) : Vector3.forward * (local.z < 0 ? -1 : 1);
+            var edge = new Vector3(Mathf.Clamp(local.x,-.36f,.36f),0,Mathf.Clamp(local.z,-.60f,.60f));
+            if (longSide) edge.x = outward.x * .36f;
+            else { edge.z = outward.z * .60f; edge.x = Mathf.Clamp(edge.x,-.16f,.16f); }
+            landing = Cart.TransformPoint(edge + outward * .25f);
+            facing = -Cart.TransformDirection(outward);
+            ApplyStationPose();
+        }
+
+        internal void ReplayReceipt()
+        {
+            if (!Paused && !ActiveJob && View==Page.Receipt && run.HasDelivered(LastJob))
+                BeginJob(LastJob,LastJob==0);
+        }
+
+        internal void HandOver()
+        {
+            if (Paused || !ActiveJob || !run.Verified) { Inform("Run the installed part's final check first."); return; }
+            if (TravelBlocked) { Inform("Return tools and secure the part before handover."); return; }
+            if (!run.Deliver(run.Ticket)) return;
+            string outcome=ActiveJob is FirstSedanJob ? FirstSedanJob.RepairSummary :
+                string.IsNullOrEmpty(Evidence) ? "Installed check passed." : Evidence;
+            int errors=(vehicleAudio ? vehicleAudio.ErrorCount : 0)-initialErrors;
+            Receipts[LastJob]=outcome+"\n"+RepairTask.FormatResult(repairSeconds,errors,installAttempts);
+            ClearJob();
+            Land(ServiceStation.Desk);
+        }
+
+        internal void RestartShift()
+        {
+            run.Reset();
+            Array.Clear(Receipts,0,Receipts.Length);
+            Tips = true;
+            BeginJob(0,true);
+        }
+    }
+}
+
+
+
+
+
+
+

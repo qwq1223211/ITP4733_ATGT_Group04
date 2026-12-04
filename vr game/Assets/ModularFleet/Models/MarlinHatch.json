@@ -1,0 +1,900 @@
+{
+ "nodes": [
+  {
+   "path": "Cabin",
+   "node": "Cabin",
+   "mesh": false
+  },
+  {
+   "path": "Engine bay",
+   "node": "Engine bay",
+   "mesh": false
+  },
+  {
+   "path": "Nose",
+   "node": "Nose",
+   "mesh": false
+  },
+  {
+   "path": "Running gear",
+   "node": "Running gear",
+   "mesh": false
+  },
+  {
+   "path": "Sides",
+   "node": "Sides",
+   "mesh": false
+  },
+  {
+   "path": "Structure",
+   "node": "Structure",
+   "mesh": false
+  },
+  {
+   "path": "Tail",
+   "node": "Tail",
+   "mesh": false
+  },
+  {
+   "path": "Underbody",
+   "node": "Underbody",
+   "mesh": false
+  },
+  {
+   "path": "Cabin/Dashboard",
+   "node": "Cabin - Dashboard",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Floor",
+   "node": "Cabin - Floor",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Rear bench",
+   "node": "Cabin - Rear bench",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Seat L",
+   "node": "Cabin - Seat L",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Seat R",
+   "node": "Cabin - Seat R",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Shifter",
+   "node": "Cabin - Shifter",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Steering wheel",
+   "node": "Cabin - Steering wheel",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Windscreen",
+   "node": "Cabin - Windscreen",
+   "mesh": true
+  },
+  {
+   "path": "Engine bay/Airbox",
+   "node": "Engine bay - Airbox",
+   "mesh": false
+  },
+  {
+   "path": "Engine bay/Battery",
+   "node": "Engine bay - Battery",
+   "mesh": true
+  },
+  {
+   "path": "Engine bay/Bulkhead",
+   "node": "Engine bay - Bulkhead",
+   "mesh": true
+  },
+  {
+   "path": "Engine bay/Engine",
+   "node": "Engine bay - Engine",
+   "mesh": true
+  },
+  {
+   "path": "Engine bay/Hinge mounts",
+   "node": "Engine bay - Hinge mounts",
+   "mesh": true
+  },
+  {
+   "path": "Engine bay/Radiator",
+   "node": "Engine bay - Radiator",
+   "mesh": true
+  },
+  {
+   "path": "Engine bay/Valve cover",
+   "node": "Engine bay - Valve cover",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Bonnet",
+   "node": "Nose - Bonnet",
+   "mesh": false
+  },
+  {
+   "path": "Nose/Bumper",
+   "node": "Nose - Bumper",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Front carrier",
+   "node": "Nose - Front carrier",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Grille",
+   "node": "Nose - Grille",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Headlamp L",
+   "node": "Nose - Headlamp L",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Headlamp R",
+   "node": "Nose - Headlamp R",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Lower air guide",
+   "node": "Nose - Lower air guide",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Wing L",
+   "node": "Nose - Wing L",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Wing R",
+   "node": "Nose - Wing R",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Wiper L",
+   "node": "Nose - Wiper L",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Wiper R",
+   "node": "Nose - Wiper R",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel FL",
+   "node": "Running gear - Wheel FL",
+   "mesh": false
+  },
+  {
+   "path": "Running gear/Wheel FR",
+   "node": "Running gear - Wheel FR",
+   "mesh": false
+  },
+  {
+   "path": "Running gear/Wheel RL",
+   "node": "Running gear - Wheel RL",
+   "mesh": false
+  },
+  {
+   "path": "Running gear/Wheel RR",
+   "node": "Running gear - Wheel RR",
+   "mesh": false
+  },
+  {
+   "path": "Sides/Front door L",
+   "node": "Sides - Front door L",
+   "mesh": false
+  },
+  {
+   "path": "Sides/Front door R",
+   "node": "Sides - Front door R",
+   "mesh": false
+  },
+  {
+   "path": "Structure/Body frame",
+   "node": "Structure - Body frame",
+   "mesh": true
+  },
+  {
+   "path": "Structure/Door frames",
+   "node": "Structure - Door frames",
+   "mesh": true
+  },
+  {
+   "path": "Structure/Inner wing L",
+   "node": "Structure - Inner wing L",
+   "mesh": true
+  },
+  {
+   "path": "Structure/Inner wing R",
+   "node": "Structure - Inner wing R",
+   "mesh": true
+  },
+  {
+   "path": "Structure/Lower bulkhead",
+   "node": "Structure - Lower bulkhead",
+   "mesh": true
+  },
+  {
+   "path": "Structure/Roof",
+   "node": "Structure - Roof",
+   "mesh": true
+  },
+  {
+   "path": "Structure/Wheel tubs",
+   "node": "Structure - Wheel tubs",
+   "mesh": true
+  },
+  {
+   "path": "Tail/Bumper",
+   "node": "Tail - Bumper",
+   "mesh": true
+  },
+  {
+   "path": "Tail/Lamp L",
+   "node": "Tail - Lamp L",
+   "mesh": true
+  },
+  {
+   "path": "Tail/Lamp R",
+   "node": "Tail - Lamp R",
+   "mesh": true
+  },
+  {
+   "path": "Tail/Liftgate",
+   "node": "Tail - Liftgate",
+   "mesh": false
+  },
+  {
+   "path": "Tail/Load floor",
+   "node": "Tail - Load floor",
+   "mesh": true
+  },
+  {
+   "path": "Tail/Rear sill",
+   "node": "Tail - Rear sill",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FL",
+   "node": "Underbody - Corner FL",
+   "mesh": false
+  },
+  {
+   "path": "Underbody/Corner FR",
+   "node": "Underbody - Corner FR",
+   "mesh": false
+  },
+  {
+   "path": "Underbody/Corner RL",
+   "node": "Underbody - Corner RL",
+   "mesh": false
+  },
+  {
+   "path": "Underbody/Corner RR",
+   "node": "Underbody - Corner RR",
+   "mesh": false
+  },
+  {
+   "path": "Underbody/Driveline",
+   "node": "Underbody - Driveline",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Engine splash shield",
+   "node": "Underbody - Engine splash shield",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Exhaust",
+   "node": "Underbody - Exhaust",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Frame",
+   "node": "Underbody - Frame",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Gearbox",
+   "node": "Underbody - Gearbox",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Tunnel guard",
+   "node": "Underbody - Tunnel guard",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Dashboard/Fan switch",
+   "node": "Cabin - Dashboard - Fan switch",
+   "mesh": false
+  },
+  {
+   "path": "Cabin/Dashboard/Harness",
+   "node": "Cabin - Dashboard - Harness",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Dashboard/Loom plug",
+   "node": "Cabin - Dashboard - Loom plug",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Dashboard/Replacement switch",
+   "node": "Cabin - Dashboard - Replacement switch",
+   "mesh": false
+  },
+  {
+   "path": "Engine bay/Airbox/Cartridge",
+   "node": "Engine bay - Airbox - Cartridge",
+   "mesh": true
+  },
+  {
+   "path": "Engine bay/Airbox/Clips",
+   "node": "Engine bay - Airbox - Clips",
+   "mesh": true
+  },
+  {
+   "path": "Engine bay/Airbox/Lid",
+   "node": "Engine bay - Airbox - Lid",
+   "mesh": true
+  },
+  {
+   "path": "Engine bay/Airbox/Lower tray",
+   "node": "Engine bay - Airbox - Lower tray",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Bonnet/Reinforcements",
+   "node": "Nose - Bonnet - Reinforcements",
+   "mesh": true
+  },
+  {
+   "path": "Nose/Bonnet/Skin",
+   "node": "Nose - Bonnet - Skin",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel FL/Centre cap",
+   "node": "Running gear - Wheel FL - Centre cap",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel FL/Fasteners",
+   "node": "Running gear - Wheel FL - Fasteners",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel FL/Rim",
+   "node": "Running gear - Wheel FL - Rim",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel FL/Tyre",
+   "node": "Running gear - Wheel FL - Tyre",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel FR/Centre cap",
+   "node": "Running gear - Wheel FR - Centre cap",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel FR/Fasteners",
+   "node": "Running gear - Wheel FR - Fasteners",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel FR/Rim",
+   "node": "Running gear - Wheel FR - Rim",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel FR/Tyre",
+   "node": "Running gear - Wheel FR - Tyre",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel RL/Centre cap",
+   "node": "Running gear - Wheel RL - Centre cap",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel RL/Fasteners",
+   "node": "Running gear - Wheel RL - Fasteners",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel RL/Rim",
+   "node": "Running gear - Wheel RL - Rim",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel RL/Tyre",
+   "node": "Running gear - Wheel RL - Tyre",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel RR/Centre cap",
+   "node": "Running gear - Wheel RR - Centre cap",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel RR/Fasteners",
+   "node": "Running gear - Wheel RR - Fasteners",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel RR/Rim",
+   "node": "Running gear - Wheel RR - Rim",
+   "mesh": true
+  },
+  {
+   "path": "Running gear/Wheel RR/Tyre",
+   "node": "Running gear - Wheel RR - Tyre",
+   "mesh": true
+  },
+  {
+   "path": "Sides/Front door L/Glass",
+   "node": "Sides - Front door L - Glass",
+   "mesh": true
+  },
+  {
+   "path": "Sides/Front door L/Mirror",
+   "node": "Sides - Front door L - Mirror",
+   "mesh": true
+  },
+  {
+   "path": "Sides/Front door L/Skin and frame",
+   "node": "Sides - Front door L - Skin and frame",
+   "mesh": true
+  },
+  {
+   "path": "Sides/Front door L/Trim board",
+   "node": "Sides - Front door L - Trim board",
+   "mesh": true
+  },
+  {
+   "path": "Sides/Front door L/Window guides",
+   "node": "Sides - Front door L - Window guides",
+   "mesh": true
+  },
+  {
+   "path": "Sides/Front door R/Glass",
+   "node": "Sides - Front door R - Glass",
+   "mesh": true
+  },
+  {
+   "path": "Sides/Front door R/Mirror",
+   "node": "Sides - Front door R - Mirror",
+   "mesh": true
+  },
+  {
+   "path": "Sides/Front door R/Skin and frame",
+   "node": "Sides - Front door R - Skin and frame",
+   "mesh": true
+  },
+  {
+   "path": "Sides/Front door R/Trim board",
+   "node": "Sides - Front door R - Trim board",
+   "mesh": true
+  },
+  {
+   "path": "Sides/Front door R/Window guides",
+   "node": "Sides - Front door R - Window guides",
+   "mesh": true
+  },
+  {
+   "path": "Tail/Liftgate/Frame",
+   "node": "Tail - Liftgate - Frame",
+   "mesh": true
+  },
+  {
+   "path": "Tail/Liftgate/Glass",
+   "node": "Tail - Liftgate - Glass",
+   "mesh": true
+  },
+  {
+   "path": "Tail/Liftgate/Trim board",
+   "node": "Tail - Liftgate - Trim board",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FL/Bearing",
+   "node": "Underbody - Corner FL - Bearing",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FL/Brake disc",
+   "node": "Underbody - Corner FL - Brake disc",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FL/Caliper",
+   "node": "Underbody - Corner FL - Caliper",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FL/Hub flange",
+   "node": "Underbody - Corner FL - Hub flange",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FL/Suspension",
+   "node": "Underbody - Corner FL - Suspension",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FR/Bearing",
+   "node": "Underbody - Corner FR - Bearing",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FR/Brake disc",
+   "node": "Underbody - Corner FR - Brake disc",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FR/Caliper",
+   "node": "Underbody - Corner FR - Caliper",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FR/Hub flange",
+   "node": "Underbody - Corner FR - Hub flange",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner FR/Suspension",
+   "node": "Underbody - Corner FR - Suspension",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner RL/Bearing",
+   "node": "Underbody - Corner RL - Bearing",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner RL/Brake disc",
+   "node": "Underbody - Corner RL - Brake disc",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner RL/Caliper",
+   "node": "Underbody - Corner RL - Caliper",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner RL/Hub flange",
+   "node": "Underbody - Corner RL - Hub flange",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner RL/Suspension",
+   "node": "Underbody - Corner RL - Suspension",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner RR/Bearing",
+   "node": "Underbody - Corner RR - Bearing",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner RR/Brake disc",
+   "node": "Underbody - Corner RR - Brake disc",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner RR/Caliper",
+   "node": "Underbody - Corner RR - Caliper",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner RR/Hub flange",
+   "node": "Underbody - Corner RR - Hub flange",
+   "mesh": true
+  },
+  {
+   "path": "Underbody/Corner RR/Suspension",
+   "node": "Underbody - Corner RR - Suspension",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Dashboard/Fan switch/Housing",
+   "node": "Cabin - Dashboard - Fan switch - Housing",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Dashboard/Fan switch/Knob",
+   "node": "Cabin - Dashboard - Fan switch - Knob",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Dashboard/Replacement switch/Housing",
+   "node": "Cabin - Dashboard - Replacement switch - Housing",
+   "mesh": true
+  },
+  {
+   "path": "Cabin/Dashboard/Replacement switch/Knob",
+   "node": "Cabin - Dashboard - Replacement switch - Knob",
+   "mesh": true
+  }
+ ],
+ "finishes": [
+  {
+   "name": "vinyl_535954",
+   "rgb": [
+    0.08650045841932297,
+    0.09989872574806213,
+    0.08865558356046677
+   ],
+   "alpha": 1.0,
+   "metal": 0.05000000074505806,
+   "smooth": 0.5999999940395355,
+   "paint": false
+  },
+  {
+   "name": "shadow_262D2E",
+   "rgb": [
+    0.019382361322641373,
+    0.026241222396492958,
+    0.027320891618728638
+   ],
+   "alpha": 1.0,
+   "metal": 0.05000000074505806,
+   "smooth": 0.5999999940395355,
+   "paint": false
+  },
+  {
+   "name": "Graphite polymer",
+   "rgb": [
+    0.02955683507025242,
+    0.03310476616024971,
+    0.0382043719291687
+   ],
+   "alpha": 1.0,
+   "metal": 0.07999999821186066,
+   "smooth": 0.42000001668930054,
+   "paint": false
+  },
+  {
+   "name": "Contact brass",
+   "rgb": [
+    0.533276379108429,
+    0.31398871541023254,
+    0.09758734703063965
+   ],
+   "alpha": 1.0,
+   "metal": 0.6000000238418579,
+   "smooth": 0.6500000059604645,
+   "paint": false
+  },
+  {
+   "name": "Pressed steel",
+   "rgb": [
+    0.1384316086769104,
+    0.15592646598815918,
+    0.16202937066555023
+   ],
+   "alpha": 1.0,
+   "metal": 0.5799999833106995,
+   "smooth": 0.5900000035762787,
+   "paint": false
+  },
+  {
+   "name": "Filter paper",
+   "rgb": [
+    0.6653872728347778,
+    0.423267662525177,
+    0.15896083414554596
+   ],
+   "alpha": 1.0,
+   "metal": 0.019999999552965164,
+   "smooth": 0.3199999928474426,
+   "paint": false
+  },
+  {
+   "name": "Seal rubber",
+   "rgb": [
+    0.016807375475764275,
+    0.019382361322641373,
+    0.023153366521000862
+   ],
+   "alpha": 1.0,
+   "metal": 0.019999999552965164,
+   "smooth": 0.3199999928474426,
+   "paint": false
+  },
+  {
+   "name": "Plug retainer",
+   "rgb": [
+    0.47353148460388184,
+    0.08437620848417282,
+    0.04817182570695877
+   ],
+   "alpha": 1.0,
+   "metal": 0.029999999329447746,
+   "smooth": 0.5600000023841858,
+   "paint": false
+  },
+  {
+   "name": "Footwell carpet",
+   "rgb": [
+    0.052860647439956665,
+    0.04817182570695877,
+    0.04373503103852272
+   ],
+   "alpha": 1.0,
+   "metal": 0.0,
+   "smooth": 0.1899999976158142,
+   "paint": false
+  },
+  {
+   "name": "Cabin cloth",
+   "rgb": [
+    0.11953842639923096,
+    0.10702310502529144,
+    0.08228270709514618
+   ],
+   "alpha": 1.0,
+   "metal": 0.0,
+   "smooth": 0.2200000286102295,
+   "paint": false
+  },
+  {
+   "name": "cloth_71796D",
+   "rgb": [
+    0.16513219475746155,
+    0.19120168685913086,
+    0.15292614698410034
+   ],
+   "alpha": 1.0,
+   "metal": 0.05000000074505806,
+   "smooth": 0.5999999940395355,
+   "paint": false
+  },
+  {
+   "name": "steel_BBC3BC",
+   "rgb": [
+    0.4969329833984375,
+    0.5457244515419006,
+    0.5028864741325378
+   ],
+   "alpha": 1.0,
+   "metal": 0.550000011920929,
+   "smooth": 0.760000005364418,
+   "paint": false
+  },
+  {
+   "name": "trim_394447",
+   "rgb": [
+    0.040915198624134064,
+    0.05780543014407158,
+    0.06301001459360123
+   ],
+   "alpha": 1.0,
+   "metal": 0.05000000074505806,
+   "smooth": 0.5999999940395355,
+   "paint": false
+  },
+  {
+   "name": "glass_546F77",
+   "rgb": [
+    0.08865558356046677,
+    0.15896083414554596,
+    0.18447498977184296
+   ],
+   "alpha": 0.4399999976158142,
+   "metal": 0.05000000074505806,
+   "smooth": 0.760000005364418,
+   "paint": false
+  },
+  {
+   "name": "Machined alloy",
+   "rgb": [
+    0.43415364623069763,
+    0.41788506507873535,
+    0.35640013217926025
+   ],
+   "alpha": 1.0,
+   "metal": 0.6800000071525574,
+   "smooth": 0.699999988079071,
+   "paint": false
+  },
+  {
+   "name": "MarlinHatch bonnet inner",
+   "rgb": [
+    0.03433980792760849,
+    0.10461648553609848,
+    0.10224173218011856
+   ],
+   "alpha": 1.0,
+   "metal": 0.3499999940395355,
+   "smooth": 0.5200000107288361,
+   "paint": false
+  },
+  {
+   "name": "lagoon_3C8688",
+   "rgb": [
+    0.045186202973127365,
+    0.23839756846427917,
+    0.2462013214826584
+   ],
+   "alpha": 1.0,
+   "metal": 0.20000000298023224,
+   "smooth": 0.5999999940395355,
+   "paint": true
+  },
+  {
+   "name": "lamp_E7DCC1",
+   "rgb": [
+    0.7991027235984802,
+    0.715693473815918,
+    0.533276379108429
+   ],
+   "alpha": 1.0,
+   "metal": 0.05000000074505806,
+   "smooth": 0.5999999940395355,
+   "paint": false
+  },
+  {
+   "name": "signal_DB9138",
+   "rgb": [
+    0.7083757519721985,
+    0.28314873576164246,
+    0.039546236395835876
+   ],
+   "alpha": 1.0,
+   "metal": 0.05000000074505806,
+   "smooth": 0.5999999940395355,
+   "paint": false
+  },
+  {
+   "name": "Road tyre rubber",
+   "rgb": [
+    0.020288562402129173,
+    0.022173885256052017,
+    0.021219009533524513
+   ],
+   "alpha": 1.0,
+   "metal": 0.009999999776482582,
+   "smooth": 0.17000001668930054,
+   "paint": false
+  },
+  {
+   "name": "gleam_A0B9BA",
+   "rgb": [
+    0.35153260827064514,
+    0.48514994978904724,
+    0.4910208582878113
+   ],
+   "alpha": 1.0,
+   "metal": 0.05000000074505806,
+   "smooth": 0.5999999940395355,
+   "paint": false
+  },
+  {
+   "name": "red_AB473F",
+   "rgb": [
+    0.40724021196365356,
+    0.06301001459360123,
+    0.04970656707882881
+   ],
+   "alpha": 1.0,
+   "metal": 0.05000000074505806,
+   "smooth": 0.5999999940395355,
+   "paint": false
+  }
+ ]
+}

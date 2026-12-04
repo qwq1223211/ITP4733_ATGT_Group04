@@ -1,0 +1,110 @@
+[
+  {
+    "name": "S4_Coachwork",
+    "family": "Coachwork",
+    "base": "Coachwork_Base.png",
+    "mask": "Coachwork_Mask.png",
+    "normal": "Coachwork_Normal.png",
+    "color": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "alpha": 1,
+    "fresnelAlpha": 1,
+    "roughness": 0.52,
+    "normalScale": 1,
+    "coatSmoothness": 0.65
+  },
+  {
+    "name": "S4_Cabin",
+    "family": "Cabin",
+    "base": "Cabin_Base.png",
+    "mask": "Cabin_Mask.png",
+    "normal": "Cabin_Normal.png",
+    "color": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "alpha": 1,
+    "fresnelAlpha": 1,
+    "roughness": 0.52,
+    "normalScale": 1,
+    "coatSmoothness": 0.65
+  },
+  {
+    "name": "S4_Engine",
+    "family": "Engine",
+    "base": "Engine_Base.png",
+    "mask": "Engine_Mask.png",
+    "normal": "Engine_Normal.png",
+    "color": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "alpha": 1,
+    "fresnelAlpha": 1,
+    "roughness": 0.52,
+    "normalScale": 1,
+    "coatSmoothness": 0.65
+  },
+  {
+    "name": "S4_Glazing",
+    "family": "Glazing",
+    "base": "",
+    "mask": "",
+    "normal": "",
+    "color": [
+      0.82,
+      0.86,
+      0.87,
+      1
+    ],
+    "alpha": 0.105,
+    "fresnelAlpha": 0.46,
+    "roughness": 0.075,
+    "normalScale": 0,
+    "coatSmoothness": 0.82
+  },
+  {
+    "name": "S4_LampGlass",
+    "family": "LampGlass",
+    "base": "Optics_Base.png",
+    "mask": "",
+    "normal": "Optics_Normal.png",
+    "color": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "alpha": 1,
+    "fresnelAlpha": 0.81,
+    "roughness": 0.13,
+    "normalScale": 0.7,
+    "coatSmoothness": 0.82
+  },
+  {
+    "name": "S4_Reservoir",
+    "family": "Reservoir",
+    "base": "",
+    "mask": "",
+    "normal": "",
+    "color": [
+      0.85,
+      0.84,
+      0.67,
+      1
+    ],
+    "alpha": 0.39,
+    "fresnelAlpha": 0.66,
+    "roughness": 0.34,
+    "normalScale": 0,
+    "coatSmoothness": 0.82
+  }
+]

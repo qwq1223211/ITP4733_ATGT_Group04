@@ -1,0 +1,19 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5e93ee9f9d51d5040b16a5214a165c5e, type: 3}
+  m_Name: WorkshopFleet
+  m_EditorClassIdentifier: 
+  firstSedan: {fileID: 1372929030713411935, guid: 0bc966f1ddd3cee44bde3b0f8e88c2bb, type: 3}
+  hatchback: {fileID: 584182776024623478, guid: e6f28b283e1650342ba92fac08048623, type: 3}
+  van: {fileID: 1786801023060475691, guid: b3595396f93177f4e9b7dd8c1a6adf7d, type: 3}
+  loadedTyre: {fileID: 4300000, guid: 4a97538cd8bd3e24b9acf9d691525ed8, type: 2}
+  roundTyre: {fileID: 4300000, guid: 11785c90d07f9ec47b818b3facc4ea64, type: 2}
