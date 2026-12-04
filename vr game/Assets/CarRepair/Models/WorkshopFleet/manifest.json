@@ -1,0 +1,307 @@
+{
+  "meshes": [
+    {
+      "name": "MarlinHatch",
+      "slots": [
+        "MarlinHatch enamel atlas",
+        "Cabin glazing",
+        "Door charcoal vinyl",
+        "vinyl_535954",
+        "cloth_71796D",
+        "trim_394447",
+        "shadow_262D2E",
+        "steel_BBC3BC",
+        "Wheel enamel",
+        "Turned rim lip",
+        "Brake drum",
+        "Valve rubber",
+        "Zinc fastener",
+        "Lamp gasket",
+        "Aluminized reflector",
+        "Fluted lens",
+        "Halogen bulb"
+      ]
+    },
+    {
+      "name": "MarlinHatchContact",
+      "slots": [
+        "Contact"
+      ]
+    },
+    {
+      "name": "CourierServiceWheel",
+      "slots": [
+        "Service tyre rubber",
+        "Wheel enamel",
+        "Turned rim lip",
+        "Brake drum"
+      ]
+    },
+    {
+      "name": "CourierLoadedWheel",
+      "slots": [
+        "Service tyre rubber",
+        "Wheel enamel",
+        "Turned rim lip",
+        "Brake drum"
+      ]
+    },
+    {
+      "name": "CourierVan",
+      "slots": [
+        "CourierVan enamel atlas",
+        "Cabin glazing",
+        "vinyl_535954",
+        "cloth_71796D",
+        "trim_394447",
+        "shadow_262D2E",
+        "steel_BBC3BC",
+        "Wheel enamel",
+        "Turned rim lip",
+        "Brake drum",
+        "Valve rubber",
+        "Zinc fastener",
+        "Lamp gasket",
+        "Aluminized reflector",
+        "Fluted lens",
+        "Halogen bulb"
+      ]
+    },
+    {
+      "name": "CourierVanContact",
+      "slots": [
+        "Contact"
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "MarlinHatch enamel atlas",
+      "color": [
+        0.9063317593127924,
+        0.9063317593127924,
+        0.9063317593127924,
+        1.0
+      ],
+      "metal": 0.0,
+      "rough": 0.5,
+      "atlas": "MarlinHatch"
+    },
+    {
+      "name": "Cabin glazing",
+      "color": [
+        0.41002090312257067,
+        0.5063864280171495,
+        0.5370987304831942,
+        0.2549999952316284
+      ],
+      "metal": 0.10999999940395355,
+      "rough": 0.12999999523162842,
+      "atlas": ""
+    },
+    {
+      "name": "Door charcoal vinyl",
+      "color": [
+        0.30353205736494254,
+        0.3152154605664223,
+        0.31137887321768565,
+        1.0
+      ],
+      "metal": 0.0,
+      "rough": 0.7799999713897705,
+      "atlas": ""
+    },
+    {
+      "name": "vinyl_535954",
+      "color": [
+        0.23479508418617517,
+        0.2527895399852059,
+        0.271699755848437,
+        1.0
+      ],
+      "metal": 0.0,
+      "rough": 0.6299999952316284,
+      "atlas": ""
+    },
+    {
+      "name": "cloth_71796D",
+      "color": [
+        0.33361512796625997,
+        0.34919021513783693,
+        0.3687339953524756,
+        1.0
+      ],
+      "metal": 0.0,
+      "rough": 0.6299999952316284,
+      "atlas": ""
+    },
+    {
+      "name": "trim_394447",
+      "color": [
+        0.21508198637765458,
+        0.23479508418617517,
+        0.2503092972706152,
+        1.0
+      ],
+      "metal": 0.0,
+      "rough": 0.6299999952316284,
+      "atlas": ""
+    },
+    {
+      "name": "shadow_262D2E",
+      "color": [
+        0.13816992893600605,
+        0.15170371739116362,
+        0.16801828849098666,
+        1.0
+      ],
+      "metal": 0.0,
+      "rough": 0.6299999952316284,
+      "atlas": ""
+    },
+    {
+      "name": "steel_BBC3BC",
+      "color": [
+        0.5563933376209205,
+        0.5748710099136345,
+        0.5926193754143848,
+        1.0
+      ],
+      "metal": 0.6499999761581421,
+      "rough": 0.3700000047683716,
+      "atlas": ""
+    },
+    {
+      "name": "Wheel enamel",
+      "color": [
+        0.634252752014024,
+        0.6499564513286469,
+        0.6651850891023338,
+        1.0
+      ],
+      "metal": 0.5699999928474426,
+      "rough": 0.33000001311302185,
+      "atlas": ""
+    },
+    {
+      "name": "Turned rim lip",
+      "color": [
+        0.8094681526358262,
+        0.8266570506430202,
+        0.8433891712280845,
+        1.0
+      ],
+      "metal": 0.8500000238418579,
+      "rough": 0.2199999988079071,
+      "atlas": ""
+    },
+    {
+      "name": "Brake drum",
+      "color": [
+        0.18631535300984847,
+        0.19966343942950698,
+        0.21508198637765458,
+        1.0
+      ],
+      "metal": 0.36000001430511475,
+      "rough": 0.5699999928474426,
+      "atlas": ""
+    },
+    {
+      "name": "Valve rubber",
+      "color": [
+        0.16409832546450354,
+        0.17558162297422616,
+        0.18281266418082706,
+        1.0
+      ],
+      "metal": 0.019999999552965164,
+      "rough": 0.6200000047683716,
+      "atlas": ""
+    },
+    {
+      "name": "Zinc fastener",
+      "color": [
+        0.6499564513286469,
+        0.6651850891023338,
+        0.6799757188024689,
+        1.0
+      ],
+      "metal": 0.7799999713897705,
+      "rough": 0.2800000011920929,
+      "atlas": ""
+    },
+    {
+      "name": "Lamp gasket",
+      "color": [
+        0.14733287576327567,
+        0.16409832546450354,
+        0.17558162297422616,
+        1.0
+      ],
+      "metal": 0.009999999776482582,
+      "rough": 0.5400000214576721,
+      "atlas": ""
+    },
+    {
+      "name": "Aluminized reflector",
+      "color": [
+        0.8322835705873808,
+        0.8488705716824038,
+        0.859695970993952,
+        1.0
+      ],
+      "metal": 0.8799999952316284,
+      "rough": 0.1599999964237213,
+      "atlas": ""
+    },
+    {
+      "name": "Fluted lens",
+      "color": [
+        0.7977377471499069,
+        0.859695970993952,
+        0.8860039666877558,
+        0.25999999046325684
+      ],
+      "metal": 0.05999999865889549,
+      "rough": 0.12999999523162842,
+      "atlas": ""
+    },
+    {
+      "name": "Halogen bulb",
+      "color": [
+        0.8209798401712459,
+        0.791786885083823,
+        0.6799757188024689,
+        1.0
+      ],
+      "metal": 0.3499999940395355,
+      "rough": 0.20999999344348907,
+      "atlas": ""
+    },
+    {
+      "name": "Service tyre rubber",
+      "color": [
+        0.17184408839511128,
+        0.18281266418082706,
+        0.18631535300984847,
+        1.0
+      ],
+      "metal": 0.0,
+      "rough": 0.7599999904632568,
+      "atlas": ""
+    },
+    {
+      "name": "CourierVan enamel atlas",
+      "color": [
+        0.9063317593127924,
+        0.9063317593127924,
+        0.9063317593127924,
+        1.0
+      ],
+      "metal": 0.0,
+      "rough": 0.5,
+      "atlas": "CourierVan"
+    }
+  ]
+}
