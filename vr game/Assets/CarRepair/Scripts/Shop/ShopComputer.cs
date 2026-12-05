@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.XR.Interaction.Toolkit;
+using UnityEngine.XR.Interaction.Toolkit.Filtering;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
 
@@ -35,7 +36,6 @@ namespace CarRepair
 
         const bool DebugAreas = false;
         const float StatusSeconds = 2.5f;
-        const float HeldRepeat = .5f;
 
         static readonly Color32 Ink = new Color32(14, 24, 28, 255);
         static readonly Color32 Accent = new Color32(224, 159, 62, 255);
@@ -46,10 +46,7 @@ namespace CarRepair
 
         int index;
         float statusUntil;
-        float heldUntil;
         string statusText;
-
-        readonly List<XRBaseInteractor> hovering = new List<XRBaseInteractor>();
 
         public ShopTool Current => ShopToolCatalog.Tools.Count == 0 ? null : ShopToolCatalog.Tools[index];
 
@@ -59,21 +56,53 @@ namespace CarRepair
         }
 
         /// <summary>
-        /// XRI gathers an interactable's colliders in its own Awake/OnEnable. The hit areas are
-        /// built at edit time by the shop builder, so re-enable them once the scene is running
-        /// to make sure the controller ray can resolve them.
+        /// The hit areas are built at edit time and their Pressed delegates are plain fields, so
+        /// they do not survive serialisation. Re-wire them once play begins and make sure each
+        /// button has a collider registered with the interaction manager.
         /// </summary>
         System.Collections.IEnumerator RefreshHitAreas()
         {
+            // One frame so every interactable's own Awake/OnEnable has finished first.
             yield return null;
-            foreach (var area in GetComponentsInChildren<XRSimpleInteractable>(true))
+            foreach (var area in GetComponentsInChildren<WorkshopPushButton>(true))
             {
                 if (area == null) continue;
                 area.interactionLayers = 1;
                 area.gameObject.layer = 0;
                 SeedColliders(area);
+
+                var box = area.GetComponent<BoxCollider>();
+                if (box != null && !area.TryGetComponent<XRPokeFilter>(out var poke))
+                {
+                    poke = area.gameObject.AddComponent<XRPokeFilter>();
+                    poke.pokeCollider = box;
+                }
+
+                Bind(area);
                 if (DebugAreas)
-                    Debug.Log("[Shop] " + area.name + " colliders=" + area.colliders.Count);
+                    Debug.Log("[Shop] " + area.name + " colliders=" + area.colliders.Count +
+                              " pokeFilter=" + (area.GetComponent<XRPokeFilter>() != null) +
+                              " pressed=" + (area.Pressed != null));
+            }
+        }
+
+        void Bind(WorkshopPushButton area)
+        {
+            switch (area.name)
+            {
+                case "Screen hit area":
+                case "Buy hit":
+                    area.Pressed = () => Buy();
+                    break;
+                case "Prev hit":
+                    area.Pressed = () => Cycle(-1);
+                    break;
+                case "Next hit":
+                    area.Pressed = () => Cycle(1);
+                    break;
+                case "Reset hit":
+                    area.Pressed = ResetShop;
+                    break;
             }
         }
 
@@ -82,10 +111,9 @@ namespace CarRepair
         /// at edit time by the shop builder and that gather does not always run for them, which
         /// leaves the controller ray without a target. Seed the list explicitly.
         /// </summary>
-        static void SeedColliders(XRSimpleInteractable area)
+        static void SeedColliders(WorkshopPushButton area)
         {
             if (area == null) return;
-            if (area.colliders.Count > 0) return;
             var field = typeof(XRBaseInteractable).GetField("m_Colliders",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             if (field == null) return;
@@ -97,6 +125,14 @@ namespace CarRepair
             }
             foreach (var c in area.GetComponentsInChildren<Collider>(true))
                 if (!list.Contains(c)) list.Add(c);
+
+            // The manager only learns about a collider when the interactable registers, which
+            // happened before this list was filled. Re-enable to run the register step again.
+            if (area.isActiveAndEnabled)
+            {
+                area.enabled = false;
+                area.enabled = true;
+            }
         }
 
         void OnEnable()
@@ -110,21 +146,10 @@ namespace CarRepair
         {
             ShopWallet.Changed -= Refresh;
             WorkshopLocale.Changed -= Refresh;
-            hovering.Clear();
         }
 
         void Update()
         {
-            if (hovering.Count > 0 && Time.unscaledTime > heldUntil)
-            {
-                hovering.RemoveAll(interactor => !interactor);
-                if (hovering.Count > 0 && IsPressed(hovering[0]))
-                {
-                    heldUntil = Time.unscaledTime + HeldRepeat;
-                    Buy();
-                }
-            }
-
             if (!string.IsNullOrEmpty(statusText) && Time.unscaledTime > statusUntil)
             {
                 statusText = null;
@@ -132,32 +157,6 @@ namespace CarRepair
             }
         }
 
-        static bool IsPressed(XRBaseInteractor interactor) =>
-            interactor != null && interactor.isHoverActive && interactor.hasSelection;
-
-        /// <summary>Buys the highlighted tool. Shared by the screen, the BUY key and the controller guard.</summary>
-        public void OnScreenSelect(SelectEnterEventArgs args)
-        {
-            heldUntil = Time.unscaledTime + HeldRepeat;
-            Buy();
-        }
-
-        public void OnResetSelect(SelectEnterEventArgs args) => ResetShop();
-
-        public void OnPrevKeySelect(SelectEnterEventArgs args) => Cycle(-1);
-
-        public void OnNextKeySelect(SelectEnterEventArgs args) => Cycle(1);
-
-        public void OnScreenHoverEnter(HoverEnterEventArgs args)
-        {
-            if (args.interactorObject is XRBaseInteractor interactor && !hovering.Contains(interactor))
-                hovering.Add(interactor);
-        }
-
-        public void OnScreenHoverExit(HoverExitEventArgs args)
-        {
-            if (args.interactorObject is XRBaseInteractor interactor) hovering.Remove(interactor);
-        }
         /// <summary>Buys the highlighted tool, or explains why it cannot be bought.</summary>
         public bool Buy()
         {

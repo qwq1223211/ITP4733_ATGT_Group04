@@ -5,6 +5,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.XR.Interaction.Toolkit.Filtering;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 
 public static class ShopComputerBuilder
@@ -120,13 +121,13 @@ public static class ShopComputerBuilder
         Set(serialised, "resetLabel", resetLabel);
         serialised.ApplyModifiedPropertiesWithoutUndo();
 
-        Simple(screenHit).selectEntered.AddListener(computer.OnScreenSelect);
-        Simple(screenHit).hoverEntered.AddListener(computer.OnScreenHoverEnter);
-        Simple(screenHit).hoverExited.AddListener(computer.OnScreenHoverExit);
-        Simple(buyHit).selectEntered.AddListener(computer.OnScreenSelect);
-        Simple(prevHit).selectEntered.AddListener(computer.OnPrevKeySelect);
-        Simple(nextHit).selectEntered.AddListener(computer.OnNextKeySelect);
-        Simple(resetHit).selectEntered.AddListener(computer.OnResetSelect);
+        // The workshop hand interactor fires a push button through its Pressed callback, which
+        // covers both a nearby hand touch and a pointing-ray trigger press.
+        Simple(screenHit).Pressed = () => computer.Buy();
+        Simple(buyHit).Pressed = () => computer.Buy();
+        Simple(prevHit).Pressed = () => computer.Cycle(-1);
+        Simple(nextHit).Pressed = () => computer.Cycle(1);
+        Simple(resetHit).Pressed = computer.ResetShop;
 
         // ---- shelf ----------------------------------------------------------------------------
         var shelfRoot = BuildShelf(scene);
@@ -313,13 +314,31 @@ public static class ShopComputerBuilder
         return hit;
     }
 
-    static XRSimpleInteractable Simple(BoxCollider area)
+    /// <summary>
+    /// The workshop runs its own <see cref="WorkshopHandInteractor"/>. It only ever targets
+    /// <see cref="WorkshopPushButton"/> (for both the nearby hand and the pointing ray), so the
+    /// shop's hit areas have to be push buttons too, not plain interactables.
+    /// </summary>
+    static WorkshopPushButton Simple(BoxCollider area)
     {
-        // Match the rest of the workshop: physical interactables live on Default and every
-        // controller (near-far ray and poke) has Default enabled in its interaction layers.
-        area.gameObject.layer = 0;
-        if (!area.TryGetComponent<XRSimpleInteractable>(out var simple)) simple = area.gameObject.AddComponent<XRSimpleInteractable>();
-        simple.interactionLayers = 1;
-        return simple;
+        // Match the rest of the workshop: physical interactables live on Default.
+        var host = area.gameObject;
+        host.layer = 0;
+
+        // Stop the object while the interaction component is added so its Awake/OnEnable
+        // run with the collider already present; that is what registers it with the manager.
+        bool wasActive = host.activeSelf;
+        host.SetActive(false);
+
+        if (!host.TryGetComponent<WorkshopPushButton>(out var button))
+            button = host.AddComponent<WorkshopPushButton>();
+        button.interactionLayers = 1;
+
+        if (!host.TryGetComponent<XRPokeFilter>(out var poke))
+            poke = host.AddComponent<XRPokeFilter>();
+        poke.pokeCollider = area;
+
+        host.SetActive(wasActive);
+        return button;
     }
 }

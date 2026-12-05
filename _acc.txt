@@ -1,0 +1,28 @@
+﻿
+> vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:446:        internal bool Accepts(IXRInteractable candidate)
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:447:        {
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:448:            if (!(candidate is Behaviour behaviour) || !behaviour.isActiveAndEnabled) return false;
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:449:            if (PanelOpen) return candidate is WorkshopPushButton && shift.IsPanelControl(candidate.transform);
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:450:            // At the holster the handle is the only target. Reverse a held tool with the free index finger.
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:451:            if (IsToolSwitch(candidate) && !RatchetHeld) return false;
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:452:            return candidate is XRSimpleInteractable || candidate is XRGrabInteractable;
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:453:        }
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:454:
+> vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:455:        internal bool IsBeltTool(IXRSelectInteractable target) => belt && belt.IsTool(target);
+> vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:456:        internal bool IsToolSwitch(IXRInteractable target) => belt && belt.IsSwitch(target);
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:457:        public void RecallTools() { if (belt) belt.Recall(); }
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:458:        public void CueRatchet() { if (belt) belt.CueRatchet(); }
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:459:        public void ResetTools() { if (belt) belt.ResetTools(); GateInputs(); }
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:460:
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:461:        internal Vector3 WaistPosition(float height)
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:462:        {
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:463:            if (shift.ActiveJob is FirstSedanJob)
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:464:                return new Vector3(Head.position.x,height,Head.position.z);
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:465:            // Leaning over the hood moves the head much farther than the hips.
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:466:            Vector3 lean=Vector3.ProjectOnPlane(Head.position-landing,Vector3.up);
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:467:            return new Vector3(landing.x,height,landing.z)+Vector3.ClampMagnitude(lean,.10f);
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:468:        }
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:469:
+  vr game\Assets\CarRepair\Scripts\Shift\WorkshopPlayer.cs:470:        readonly RaycastHit[] pocketHits=new RaycastHit[48];
+
+
