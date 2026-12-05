@@ -18,8 +18,11 @@ namespace CarRepair
         static void ResetDroppedRegistry() => droppedItems.Clear();
 
         public Func<bool> CanGrab { get; set; }
+        public string LockedPrompt { get; set; }
         public Action<WorkshopGrab> Released { get; set; }
         public Action<WorkshopGrab> ReturnHome { get; set; }
+        public bool AllowRayGrab { get; set; }
+        public float MaxRayGrabDistance { get; set; } = 1.65f;
         public bool Held => isSelected;
         public bool Dropped { get; private set; }
         public bool Pulling { get; private set; }
@@ -153,7 +156,7 @@ namespace CarRepair
 
         internal bool BeginForcePull(WorkshopHandInteractor hand, WorkshopPlayer player = null)
         {
-            if (!hand || !Dropped || isSelected || Pulling || !isActiveAndEnabled) return false;
+            if (!hand || (!Dropped && !AllowRayGrab) || isSelected || Pulling || !isActiveAndEnabled) return false;
             if (player) cachedPlayer = player;
             ClearDroppedState();
             Pulling = true;
@@ -333,9 +336,16 @@ namespace CarRepair
             pendingRelease = false;
             CancelForcePull();
             ClearDroppedState();
-            transform.SetParent(parent, true);
+            if (!partBody) partBody = GetComponent<Rigidbody>();
+            if (!partBody.isKinematic)
+            {
+                partBody.velocity = Vector3.zero;
+                partBody.angularVelocity = Vector3.zero;
+            }
+            partBody.isKinematic = true;
+            partBody.useGravity = false;
+            transform.SetParent(parent, false);
             transform.SetLocalPositionAndRotation(localPos, localRotation);
-            MoveTo(new Pose(transform.position, transform.rotation));
         }
 
         void MoveTo(Pose pose)

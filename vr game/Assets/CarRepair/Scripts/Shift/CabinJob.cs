@@ -4,646 +4,1245 @@ using UnityEngine;
 
 namespace CarRepair
 {
+    /// <summary>
+    /// Ticket #2: Ashford64 Executive Trim — Ray-Point Cabin Seat Entry & Stick-Back Exit
+    /// + Flush Embedded Gauge Cluster Telltales + 2-Bolt Flush Passenger Under-Dash Trim Disassembly
+    /// + Recessed Blower Resistor Swap + Battery Retainer/Clamps + 3D OHC Camshaft & Valve Cover Gasket Overhaul.
+    /// Zero floating UI seat boxes, zero exposed surface boxes, and zero part snap-back into the car!
+    /// </summary>
     public sealed class CabinJob : FleetFixture
     {
-        enum Place { Fascia, Tray, Rig }
-        readonly CabinCircuit circuit = new CabinCircuit();
-        readonly Transform[] ribbons = new Transform[4];
-        readonly GameObject[] track = new GameObject[3], lamps = new GameObject[3], tabs = new GameObject[2];
-        Transform fascia, tray, rig, module, dial, lid, brushTip, brushRest, connector, accControl, supplyControl;
-        WorkshopGrab pack, brush;
-        FleetTurn dialGrip;
-        GameObject accLamp, rigLamp;
-        TextMeshPro rigDisplay, dialNumber, ventState;
-        AudioSource blower, testBlower;
-        AudioClip motorSound;
-        Transform impeller, cabinImpeller;
-        Mesh bladeMesh, guardMesh;
-        Transform corrosion;
-        float impellerSpeed, cabinImpellerSpeed;
-        Place place;
-        bool acc=true, rigPower, plug=true, open, brushOnTrack;
-        bool celebratedClean, celebratedBench, celebratedCircuit;
-        List<Material> vehicleMaterials;
-        int tabMask, detent=2, epoch, observedState=-1, drawnLamps=-1;
-        float dialMotion, wipe, windTime;
-        Vector3 lastTip;
-        public override Transform InspectTarget => place==Place.Fascia && fascia ? fascia.parent : module;
-        public override ServiceStation? SuggestedStation => place==Place.Tray && !pack.Held ?
-            (shift.Station==ServiceStation.Cabin ? ServiceStation.Bench : shift.Station==ServiceStation.Bench ? ServiceStation.Cabin : (ServiceStation?)null) : null;
-        public override Transform ObservationTarget => shift && shift.Station==ServiceStation.Cabin && place==Place.Fascia && !circuit.CarDropout && !circuit.Repaired ? dial : null;
+        enum KeyPos { Off, AccOn, Start }
+
+        AshfordServiceCar car;
+        AshfordBodyAccess bodyAccess;
+        readonly List<GameObject> parkedLiftParts = new List<GameObject>();
+
+        // Seated cabin & flush embedded dashboard controls
+        Transform keyPivot, hvacDialPivot;
+        KeyPos keyPos = KeyPos.Off;
+        int fanSpeed = 2;
+        bool inspectedFaultInCabin, finalVerified;
+        int testedFinalSpeedsMask;
+        float speedHoldTimer;
+        Renderer lampBattery, lampOil, lampHvac;
+        TextMeshPro dashStatusText, hvacReadout;
+        AudioSource cabinBlowerAudio, engineIdleAudio;
+        AudioClip blowerClip, idleClip;
+
+        // Unified ratchet fastener list (cabin trim screws + engine bay bolts)
+        readonly List<SocketFastener> allFasteners = new List<SocketFastener>();
+        SocketFastener engagedBolt;
+        readonly RatchetStroke pawl = new RatchetStroke();
+        PartAudio boltAudio;
+        Mesh boltHexMesh;
+
+        // Task 2: Flush 2-bolt passenger under-dash trim panel concealing deep HVAC blower cavity
+        readonly SocketFastener[] trimBolts = new SocketFastener[2];
+        Transform trimCoverSeat, trimCartSlot, resistorSeat, resistorUsedSlot, resistorNewSlot;
+        GameObject blowerPlugBtn;
+        WorkshopGrab trimCoverGrab, oldResistor, newResistor;
+        PartFitGhost trimCoverGhost, resistorGhost;
+        bool trimRemoved, trimRefitted = true;
+        bool blowerPlugged = true, oldResistorExtracted, newResistorInstalled, resistorRepaired;
+
+        // Task 3: Engine bay battery & native retainer/clamps (1,694-poly Battery + BatteryRetainer + BatteryClamps)
+        SocketFastener clampBolt, retainerBolt;
+        Transform batterySeat, batteryUsedSlot, batteryNewSlot;
+        WorkshopGrab oldBattery, newBattery;
+        PartFitGhost batteryGhost;
+        bool oldBatteryExtracted, batterySwapped, batterySecured;
+
+        // Task 4: Engine bay valve cover, 3D OHC camshaft interior & gasket (1,636-poly ValveCover + 4x ValveBolt)
+        readonly SocketFastener[] valveBolts = new SocketFastener[4];
+        Transform coverSeat, coverUsedSlot, coverNewSlot, gasketSeat, gasketSlot, ragRest;
+        GameObject oilResidueGroup;
+        WorkshopGrab oldCover, newCover, gasketGrab, ragGrab;
+        PartFitGhost gasketGhost, coverGhost;
+        bool oldCoverExtracted, surfaceWiped, gasketFitted, coverSwapped, coverSecured;
+        float wipeProgress;
+        bool ragTouching;
+        Vector3 lastRagPos;
+        int trackingEpoch = -1;
+
+        public AshfordServiceCar Car => car;
+        public bool IsSeated => bodyAccess && bodyAccess.IsSeated;
+        public bool DiagnosedInCabin => inspectedFaultInCabin;
+        public bool BlowerRepaired => resistorRepaired;
+        public bool BatteryRepaired => batterySecured;
+        public bool ValveCoverRepaired => coverSecured;
+        public bool Verified => finalVerified;
+
+        public override bool ShowBenchInspection => false;
+        public override bool CanTravel => !IsSeated && !(bodyAccess && bodyAccess.MovingHood) &&
+            !AnyHeld(trimCoverGrab, oldResistor, newResistor, oldBattery, newBattery, oldCover, newCover, gasketGrab, ragGrab);
+
+        static bool AnyHeld(params WorkshopGrab[] items)
+        {
+            for (int i = 0; i < items.Length; i++)
+                if (items[i] && items[i].Held) return true;
+            return false;
+        }
+
+        public void EnterDriverSeat() => bodyAccess?.EnterDriverSeat();
+        public void EnterPassengerSeat() => bodyAccess?.EnterPassengerSeat();
+        public void ExitCabin() => bodyAccess?.ExitCabin();
+
+        public override Transform InspectTarget
+        {
+            get
+            {
+                if (!car) return null;
+                if (!inspectedFaultInCabin) return keyPivot ? keyPivot : car.Part("CabinDashboard");
+                if (!resistorRepaired) return resistorSeat ? resistorSeat : car.Part("DoorFR_OuterHandle");
+                if (!batterySecured) return batterySeat ? batterySeat : car.Part("Battery");
+                if (!coverSecured) return coverSeat ? coverSeat : car.Part("ValveCover");
+                return keyPivot ? keyPivot : car.Part("CabinDashboard");
+            }
+        }
+
         public override Transform HintAnchor
         {
             get
             {
-                if (!pack) return null;
-                if (pack.Held) return place!=Place.Tray ? tray : shift.Station==ServiceStation.Bench ? rig : fascia;
-                if (place==Place.Tray) return module;
-                if (circuit.Verified && place==Place.Fascia && acc && plug) return ribbons[0];
-                if (place==Place.Fascia && acc && plug && !circuit.CarDropout && detent==2) return ribbons[0];
-                if (place==Place.Rig)
+                if (!car || !bodyAccess) return null;
+                // 1. Diagnose inside driver seat
+                if (!inspectedFaultInCabin)
                 {
-                    if (open)
-                    {
-                        if (circuit.Repaired) return lid;
-                        return brush.Held?track[1].transform:brush.transform;
-                    }
-                    if (circuit.Repaired) return circuit.BenchPassed ? (rigPower?supplyControl:module) : (rigPower?dial:supplyControl);
-                    if (circuit.BenchDropout) return rigPower?supplyControl:lid;
-                    return rigPower?dial:supplyControl;
+                    if (!bodyAccess.SeatedDriver)
+                        return bodyAccess.DriverDoorOpen ? bodyAccess.DriverSeatCue : bodyAccess.DriverHandle;
+                    if (keyPos == KeyPos.Off) return keyPivot;
+                    return hvacDialPivot;
                 }
-                if (circuit.Repaired && (circuit.VerifiedBenchDetents&2)!=0)
-                    return !plug?connector:!acc?accControl:dial;
-                if (acc) return circuit.CarDropout || circuit.Repaired?accControl:dial;
-                if ((tabMask&1)==0) return tabs[0].transform;
-                if ((tabMask&2)==0) return tabs[1].transform;
-                return plug?connector:module;
+                // 2. Disassemble passenger under-dash trim & replace recessed blower resistor
+                if (!resistorRepaired)
+                {
+                    if (bodyAccess.SeatedDriver) return bodyAccess.ExitCue;
+                    if (!bodyAccess.PassengerDoorOpen && !bodyAccess.SeatedPassenger) return bodyAccess.PassengerHandle;
+                    if (!trimRemoved)
+                    {
+                        for (int i = 0; i < trimBolts.Length; i++)
+                            if (trimBolts[i].Steps > 0) return trimBolts[i].Socket;
+                        return trimCoverGrab.transform;
+                    }
+                    if (!oldResistorExtracted)
+                    {
+                        if (blowerPlugged) return blowerPlugBtn.transform;
+                        return oldResistor.transform;
+                    }
+                    if (!newResistorInstalled)
+                        return newResistor.Held ? resistorSeat : newResistor.transform;
+                    if (!blowerPlugged) return blowerPlugBtn.transform;
+                    if (!trimRefitted)
+                        return trimCoverGrab.Held ? trimCoverSeat : trimCoverGrab.transform;
+                    for (int i = 0; i < trimBolts.Length; i++)
+                        if (trimBolts[i].Steps < 2) return trimBolts[i].Socket;
+                }
+                // 3. Engine bay: Battery & Valve Cover
+                if (!batterySecured || !coverSecured)
+                {
+                    if (IsSeated) return bodyAccess.ExitCue;
+                    if (!bodyAccess.HoodOpen) return bodyAccess.HoodHandle;
+                    if (!batterySecured)
+                    {
+                        if (!oldBatteryExtracted)
+                        {
+                            if (retainerBolt.Steps > 0) return retainerBolt.Socket;
+                            if (clampBolt.Steps > 0) return clampBolt.Socket;
+                            return oldBattery.transform;
+                        }
+                        if (!batterySwapped)
+                            return newBattery.Held ? batterySeat : newBattery.transform;
+                        if (clampBolt.Steps < 2) return clampBolt.Socket;
+                        return retainerBolt.Socket;
+                    }
+                    if (!oldCoverExtracted)
+                    {
+                        for (int i = 0; i < valveBolts.Length; i++)
+                            if (valveBolts[i].Steps > 0) return valveBolts[i].Socket;
+                        return oldCover.transform;
+                    }
+                    if (!surfaceWiped) return ragGrab.Held ? coverSeat : ragGrab.transform;
+                    if (!gasketFitted) return gasketGrab.Held ? gasketSeat : gasketGrab.transform;
+                    if (!coverSwapped) return newCover.Held ? coverSeat : newCover.transform;
+                    for (int i = 0; i < valveBolts.Length; i++)
+                        if (valveBolts[i].Steps < 2) return valveBolts[i].Socket;
+                }
+                // 4. Final seated ignition & HVAC check
+                if (!finalVerified)
+                {
+                    if (!bodyAccess.SeatedDriver)
+                        return bodyAccess.DriverDoorOpen ? bodyAccess.DriverSeatCue : bodyAccess.DriverHandle;
+                    if (keyPos != KeyPos.Start) return keyPivot;
+                    return hvacDialPivot;
+                }
+                return IsSeated ? bodyAccess.ExitCue : null;
             }
         }
+
         protected override string ActionText(Transform target)
         {
-            if (target==ribbons[0]) return circuit.Verified ? "Airflow OK" : "Watch airflow";
-            if (target==tray) return "Set in cart";
-            if (target==rig) return "Seat switch";
-            if (target==fascia) return "Refit switch";
-            if (target==module)
-            {
-                if (place!=Place.Tray) return "Lift switch";
-                bool atBench=shift.Station==ServiceStation.Bench;
-                if (circuit.BenchPassed) return atBench ? "Go to cabin" : "Lift switch";
-                return atBench ? "Lift switch" : "Go to bench";
-            }
-            if (target==accControl) return acc ? "Turn ACC off" : "Turn ACC on";
-            if (target==connector) return plug ? "Unplug" : "Reconnect";
-            if (target==tabs[0].transform || target==tabs[1].transform) return "Press clip";
-            if (target==supplyControl) return rigPower ? "Power off" : "Power on";
-            if (target==lid) return open ? "Close cover" : "Open cover";
-            if (target==brush.transform) return "Take brush";
-            if (target==track[1].transform) return "Brush contact";
-            if (!circuit.Repaired) return "Try speed 2";
-            int mask=place==Place.Rig ? circuit.VerifiedBenchDetents : circuit.VerifiedCarDetents;
-            int nextSpeed=(mask&1)==0 ? 1 : (mask&2)==0 ? 2 : 3;
-            if (place==Place.Fascia && acc && plug && !circuit.Verified)
-                return WorkshopLocale.Tr($"{nextSpeed}: Wait, watch ribbon",
-                    $"{(nextSpeed==1 ? "一" : nextSpeed==2 ? "二" : "三")}档：等飘带动");
-            return $"Test speed {nextSpeed}";
+            if (!target || !bodyAccess) return "";
+            if (target == bodyAccess.DriverHandle) return WorkshopLocale.Tr("Open driver door", "拉开主驾车门");
+            if (target == bodyAccess.PassengerHandle) return WorkshopLocale.Tr("Open passenger door", "拉开副驾车门");
+            if (target == bodyAccess.HoodHandle) return WorkshopLocale.Tr("Open hood", "抬起引擎盖");
+            if (target == bodyAccess.DriverSeatCue) return WorkshopLocale.Tr("Point ray at seat & pull Trigger", "射线指主驾座扣扳机入座");
+            if (target == bodyAccess.ExitCue) return WorkshopLocale.Tr("Pull stick back or ray-click door to exit", "摇杆后拉或点内门把手下车");
+            if (target == keyPivot) return keyPos == KeyPos.Off
+                ? WorkshopLocale.Tr("Turn key ON", "拧钥匙通电")
+                : WorkshopLocale.Tr("Start engine", "拧钥匙点火");
+            if (target == hvacDialPivot) return !inspectedFaultInCabin
+                ? WorkshopLocale.Tr("Test fan speed 2", "试拧空调 2 档")
+                : WorkshopLocale.Tr("Verify speeds 1/2/3", "复测空调 1/2/3 档");
+            for (int i = 0; i < trimBolts.Length; i++)
+                if (trimBolts[i] != null && target == trimBolts[i].Socket)
+                    return !trimRemoved
+                        ? WorkshopLocale.Tr("Unscrew lower dash trim (Ratchet)", "棘轮拆下手套箱护板螺丝")
+                        : WorkshopLocale.Tr("Tighten dash trim screw (Ratchet)", "棘轮拧紧手套箱护板螺丝");
+            if (trimCoverGrab && target == trimCoverGrab.transform)
+                return !trimRemoved
+                    ? WorkshopLocale.Tr("Pull off under-dash trim panel", "取下副驾下护板")
+                    : WorkshopLocale.Tr("Pick up under-dash trim panel", "拿起副驾下护板");
+            if (target == trimCoverSeat) return WorkshopLocale.Tr("Refit under-dash trim panel", "扣回副驾下护板");
+            if (blowerPlugBtn && target == blowerPlugBtn.transform) return blowerPlugged
+                ? WorkshopLocale.Tr("Unplug 4-pin harness", "拔下鼓风机线束插头")
+                : WorkshopLocale.Tr("Reconnect 4-pin harness", "插回鼓风机线束插头");
+            if (oldResistor && target == oldResistor.transform) return WorkshopLocale.Tr("Pull out burnt resistor", "拔出深藏烧蚀调速模块");
+            if (newResistor && target == newResistor.transform) return WorkshopLocale.Tr("Take new blower module", "拿起新调速模块");
+            if (target == resistorSeat) return WorkshopLocale.Tr("Seat into green guide", "对准绿虚影装入调速模块");
+            if (retainerBolt != null && target == retainerBolt.Socket) return !oldBatteryExtracted
+                ? WorkshopLocale.Tr("Unbolt battery hold-down (Ratchet)", "棘轮拆下电瓶固定压条")
+                : WorkshopLocale.Tr("Tighten battery hold-down (Ratchet)", "棘轮拧紧电瓶固定压条");
+            if (clampBolt != null && target == clampBolt.Socket) return !oldBatteryExtracted
+                ? WorkshopLocale.Tr("Loosen terminal clamp (Ratchet)", "棘轮松开电瓶极柱卡箍")
+                : WorkshopLocale.Tr("Tighten terminal clamp (Ratchet)", "棘轮拧紧电瓶极柱卡箍");
+            if (oldBattery && target == oldBattery.transform) return WorkshopLocale.Tr("Lift out weak battery", "提出亏电旧电瓶");
+            if (newBattery && target == newBattery.transform) return WorkshopLocale.Tr("Take fresh 12V battery", "拿起全新蓄电池");
+            if (target == batterySeat) return WorkshopLocale.Tr("Seat new battery", "对准绿虚影装入新电瓶");
+            if (oldCover && target == oldCover.transform) return WorkshopLocale.Tr("Lift off oily valve cover", "掀开渗油气门室盖");
+            if (ragGrab && target == ragGrab.transform) return WorkshopLocale.Tr("Take oil wipe cloth", "拿起超细纤维擦油布");
+            if (gasketGrab && target == gasketGrab.transform) return WorkshopLocale.Tr("Take rubber gasket", "拿起新橡胶密封垫");
+            if (newCover && target == newCover.transform) return WorkshopLocale.Tr("Take clean valve cover", "拿起新气门室盖");
+            if (target == gasketSeat) return WorkshopLocale.Tr("Lay gasket onto head deck", "对准绿虚影铺上新密封垫");
+            if (target == coverSeat) return !surfaceWiped
+                ? WorkshopLocale.Tr("Wipe oil sludge off head rim", "擦净凸轮轴缸盖边缘油泥")
+                : WorkshopLocale.Tr("Seat clean valve cover", "对准绿虚影盖回气门室盖");
+            return !oldCoverExtracted
+                ? WorkshopLocale.Tr("Unbolt valve cover (Ratchet)", "棘轮拆松气门室盖螺栓")
+                : WorkshopLocale.Tr("Torque valve cover bolt (Ratchet)", "棘轮拧紧气门室盖螺栓");
         }
 
-        public override bool HintRotate => dial && HintAnchor==dial;
-        public override Vector3 HintTravel => open && brush && brush.Held && !circuit.Repaired ? module.forward*.048f : Vector3.zero;
-        public override bool CanTravel => pack && !pack.Held && !brush.Held && !dialGrip.Held;
-
-        public override void Begin(WorkshopShift owner,bool guided)
+        public string NextGoalSummary()
         {
-            shift=owner;
-            var body=Own(shift.Bay,"Marlin hatchback",Vector3.up*.10f);
-            Instantiate(FleetVehicleLibrary.Load().hatchback,body,false);
-            vehicleMaterials=WorkshopToolModels.UpgradeFleetVehicleMaterials(body);
-            // Mount the HVAC service fascia genuinely INSIDE the hatchback passenger dashboard
-            // facing slightly toward the open passenger doorway (unobstructed line-of-sight & reach).
-            var panel=Node(body,"Passenger service fascia",V(.54f,.80f,.24f));
-            panel.localRotation=Quaternion.Euler(12f,-66f,0f);
-            // Molded automotive dash cowling blending the console into the cabin interior.
-            var cowl=Box(panel,"Dash cowl",V(0,.032f,.068f),V(.44f,.30f,.12f),Recess);
-            cowl.GetComponent<Collider>().enabled=false;
-            cowl.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
-            cowl.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
-            var surround=Box(panel,"Fascia surround",V(0,0,.025f),V(.40f,.26f,.10f),Iron);
-            surround.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
-            surround.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
-            var trimBar=Box(panel,"Fascia chrome trim",V(0,.122f,-.026f),V(.38f,.010f,.008f),Alloy);
-            trimBar.GetComponent<Collider>().enabled=false;
-            trimBar.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.ChromeSteel;
-            Box(panel,"Module cavity",V(0,-.025f,-.029f),V(.219f,.126f,.014f),Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
-            fascia=Node(panel,"Car socket",V(0,-.032f,-.083f));
-            BuildVent(panel);
-            BuildCabinBlower(body);
-            var accGo=Key(panel,"Accessory power",V(-.152f,-.023f,-.075f),V(.052f,.072f,.034f),Amber,ToggleAccessory);
-            accGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
-            accGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
-            accControl=accGo.transform;
-            Text(panel,"ACC",V(-.152f,.034f,-.084f),.016f);
-            accLamp=Box(panel,"Accessory pilot",V(-.152f,-.080f,-.070f),V(.026f,.012f,.014f),Green);
-            for (int i=0;i<2;i++)
+            int done = (inspectedFaultInCabin ? 1 : 0) + (resistorRepaired ? 1 : 0) +
+                       (batterySecured ? 1 : 0) + (coverSecured ? 1 : 0) + (finalVerified ? 1 : 0);
+            if (finalVerified)
+                return WorkshopLocale.Tr("✓ 5/5 DONE — Pull stick back to exit & HAND OVER", "✓ 5/5 全部完成 — 摇杆后拉下车点击「交车」");
+            if (!inspectedFaultInCabin)
+                return WorkshopLocale.Tr($"[{done}/5] Open door · Ray-click driver seat · Turn key & check HVAC", $"[{done}/5] 拉门用射线指驾驶座入座 · 通电排查仪表与空调");
+            if (!resistorRepaired)
+                return WorkshopLocale.Tr($"[{done}/5] Passenger dash: unbolt trim cover & swap recessed blower module", $"[{done}/5] 副驾仪表下沿：拆 2 颗螺丝卸下护板，更换深藏鼓风机模块");
+            if (!batterySecured)
+                return WorkshopLocale.Tr($"[{done}/5] Engine bay: unbolt hold-down & terminal clamp, swap 12V battery", $"[{done}/5] 引擎舱：拆压条与卡箍，更换蓄电池并紧固");
+            if (!coverSecured)
+                return WorkshopLocale.Tr($"[{done}/5] Engine bay: lift valve cover, wipe head rim, fit gasket & cover", $"[{done}/5] 引擎舱：掀盖露出凸轮轴，擦净油泥换密封垫与新盖");
+            return WorkshopLocale.Tr($"[{done}/5] Ray-click driver seat · Start engine & verify HVAC 1/2/3", $"[{done}/5] 射线入座主驾 · 点火启动并复测空调三档");
+        }
+
+        public override void Begin(WorkshopShift owner, bool guided)
+        {
+            shift = owner;
+            car = shift.FirstCar;
+            if (!car)
             {
-                int index=i; float x=i==0?-.114f:.114f;
-                tabs[i]=Key(panel,"Panel release "+(i+1),V(x,-.024f,-.082f),V(.036f,.052f,.034f),Amber,()=>PressTab(index));
-                tabs[i].GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+                Debug.LogError("CabinJob requires the studio-grade AshfordServiceCar instance.");
+                return;
             }
-            connector=Node(panel,"Harness plug",V(.153f,-.041f,-.066f));
-            var plugGo=Key(connector,"Connector latch",Vector3.zero,V(.056f,.046f,.058f),Teal,TogglePlug);
-            plugGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
-            plugGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
-            Rod(panel,"Wiring loom",V(.172f,-.045f,-.041f),V(.182f,-.110f,.012f),.012f,.012f,Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
+            car.ApplyTrimVariant(1);
+            ParkUnusedLegacyLift();
+            bodyAccess = gameObject.AddComponent<AshfordBodyAccess>();
+            bodyAccess.Build(car, shift, enableHood: true, enableCabinSeats: true, enableBoot: false, seatChangedCallback: Refresh);
+            bodyAccess.Changed += Refresh;
 
-            var carrier=Own(shift.Cart,"Switch transit tray",V(-.19f,.866f,.50f));
-            Box(carrier,"Rubber tray",Vector3.zero,V(.32f,.023f,.235f),Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
-            for (int s=-1;s<=1;s+=2) Box(carrier,"Tray lip",V(s*.153f,.025f,0),V(.016f,.052f,.23f),Teal).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
-            tray=Node(carrier,"Transit position",V(0,.057f,0));
-            Text(carrier,"SWITCH",V(0,.027f,-.122f),.021f);
-
-            var station=Own(shift.Bench,"Blower test station",V(.01f,0,-.14f));
-            var tBase=Box(station,"Test base",V(0,.021f,0),V(.65f,.042f,.31f),Iron);
-            tBase.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
-            tBase.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
-            var tHouse=Box(station,"Known load housing",V(0,.13f,.111f),V(.61f,.24f,.075f),Teal);
-            tHouse.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
-            tHouse.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
-            Text(station,"BLOWER LOAD   /   12 V",V(-.121f,.213f,.066f),.021f);
-            rigDisplay=Text(station,WorkshopLocale.Tr("LOAD OFF","负载已断开"),V(-.121f,.148f,.064f),.024f);
-            WorkshopLocale.Apply(rigDisplay);
-            for (int i=0;i<3;i++) lamps[i]=Box(station,"Output "+(i+1),V(-.195f+i*.074f,.093f,.065f),V(.049f,.014f,.019f),Recess);
-            BuildLoadFan(station);
-            rig=Node(station,"Keyed rig socket",V(0,.095f,-.081f));
-            Box(station,"Female shoe",V(0,.057f,-.073f),V(.208f,.030f,.11f),Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
-            for (int i=0;i<3;i++) Box(station,"Copper pin",V(-.052f+i*.050f,.076f,-.02f),V(.011f,.019f,.042f),Amber).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MachinedBrass;
-            var supGo=Key(station,"Test supply",V(-.231f,.069f,-.067f),V(.082f,.050f,.082f),Amber,ToggleRig);
-            supGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
-            supGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
-            supplyControl=supGo.transform;
-            rigLamp=Box(station,"Bench power pilot",V(-.232f,.091f,.015f),V(.023f,.014f,.024f),Recess);
-            Text(station,"SUPPLY",V(-.231f,.027f,-.156f),.014f);
-            brushRest=Node(station,"Cleaning pencil rest",V(.235f,.072f,-.041f));
-            var pencil=Own(brushRest,"Fibreglass cleaning pencil",Vector3.zero);
-            var gripCollider=pencil.gameObject.AddComponent<BoxCollider>();
-            gripCollider.size=V(.030f,.030f,.122f);
-            WorkshopToolModels.BuildCleaningPencilVisuals(pencil);
-            brushTip=Node(pencil,"Pencil working tip",V(0,0,.091f));
-            brush=Pickable(pencil,gripCollider,g=>g.Dock(brushRest,Vector3.zero,Quaternion.identity));
-            BuildModule();
-            WorkshopLocale.Changed+=RefreshReadoutLanguage;
+            boltAudio = car.GetComponent<PartAudio>();
+            boltHexMesh = MechanicalHardware.MakeHexHead();
+            BuildAudio();
+            BuildCabinControls();
+            BuildHiddenUnderdashBlowerService();
+            BuildBatteryService();
+            BuildValveCoverAndCamshaftService();
+            WorkshopLocale.Changed += Refresh;
             Refresh();
         }
 
-        void BuildModule()
+        void ParkUnusedLegacyLift()
         {
-            module=Own(fascia,"Original blower switch",Vector3.zero);
-            var housing=Box(module,"Switch grip",Vector3.zero,V(.171f,.092f,.103f),Iron);
-            housing.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
-            housing.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
-            Box(module,"Keying rail",V(-.055f,-.050f,.01f),V(.023f,.013f,.092f),Amber).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MachinedBrass;
-            for (int i=0;i<3;i++)
+            var lift = shift.Cart && shift.Cart.parent ? shift.Cart.parent.Find("VehicleLift") : null;
+            if (!lift) return;
+            HideLegacyLiftMasts(lift);
+            foreach (var piece in lift.GetComponentsInChildren<Transform>())
             {
-                float x=-.052f+i*.052f;
-                track[i]=Box(module,"Contact track "+(i+1),V(x,.052f,0),V(.026f,.009f,.077f),i==1?Recess:Amber);
-                if (i!=1) track[i].GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MachinedBrass;
+                if (FirstSedanJob.IsWheelTrack(piece.name) || (!piece.GetComponent<Renderer>() && !piece.GetComponent<Collider>())) continue;
+                parkedLiftParts.Add(piece.gameObject);
+                piece.gameObject.SetActive(false);
             }
-            corrosion=Node(module,"Oxidised centre contact",track[1].transform.localPosition+Vector3.up*.005f);
-            for (int i=0;i<4;i++)
+        }
+
+        void BuildAudio()
+        {
+            const int rate = 22050;
+            var rng = new System.Random(204);
+            var bData = new float[rate];
+            float n = 0f;
+            for (int i = 0; i < rate; i++)
             {
-                var pit=Box(corrosion,"Oxide patch",V((i%2-.5f)*.008f,0,(i-1.5f)*.015f),
-                    V(.015f,.0025f,.022f),new Color32(87,117,96,255));
-                pit.transform.localRotation=Quaternion.Euler(0,11*i-15,0);
-                pit.GetComponent<Collider>().enabled=false;
+                n = n * .88f + ((float)rng.NextDouble() - .5f) * .18f;
+                bData[i] = n + .025f * Mathf.Sin(2f * Mathf.PI * 82f * i / rate);
             }
-            lid=Node(module,"Contact cover hinge",V(0,.060f,.048f));
-            var lidGo=Key(lid,"Inspection cover",V(0,.005f,-.049f),V(.176f,.017f,.102f),Alloy,ToggleLid);
-            lidGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
-            lidGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.BrushedAlloy;
-            var selector=Node(module,"Selector bearing",V(0,-.002f,-.061f));
-            dial=Node(selector,"Selector detent",Vector3.zero);
-            var knob=WorkshopProps.Node(dial,"Rotary blower selector",Vector3.zero);
-            knob.AddComponent<MeshFilter>().sharedMesh=WorkshopToolModels.BuildKnurledKnobMesh(.072f,.036f);
-            knob.AddComponent<MeshRenderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
-            var knobCol=knob.AddComponent<BoxCollider>();
-            knobCol.size=V(.074f,.074f,.040f);
-            dialGrip=new FleetTurn(knob,selector);
-            var bezel=WorkshopProps.Node(selector,"Selector chrome bezel",V(0,0,.012f));
-            bezel.AddComponent<MeshFilter>().sharedMesh=WorkshopToolModels.BuildKnurledKnobMesh(.080f,.008f);
-            bezel.AddComponent<MeshRenderer>().sharedMaterial=WorkshopToolModels.ChromeSteel;
-            Box(dial,"Ivory index",V(0,.019f,-.022f),V(.006f,.024f,.006f),Alloy).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DialFace;
-            dialNumber=Text(module,"1",V(.055f,.015f,-.058f),.022f);
-            // Tactile quick-step button right below the speed readout so VR players can either twist the knob OR tap to cycle 1-2-3.
-            var stepBtn=Key(module,"Cycle fan speed",V(.055f,-.020f,-.058f),V(.036f,.026f,.018f),Teal,StepSelector);
-            stepBtn.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
-            stepBtn.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
-            Text(module,"FAN",V(-.059f,.013f,-.058f),.012f);
-            pack=Pickable(module,housing.GetComponent<Collider>(),ReleasePack);
-            pack.CanGrab=()=>place==Place.Tray || (place==Place.Fascia ? !acc && !plug && tabMask==3 : !rigPower && !open);
-        }
+            blowerClip = AudioClip.Create("CabinHvacBlower", rate, 1, rate, false);
+            blowerClip.SetData(bData, 0);
+            cabinBlowerAudio = Own(car.Frame, "Cabin blower audio", new Vector3(.38f, .74f, .52f)).gameObject.AddComponent<AudioSource>();
+            cabinBlowerAudio.clip = blowerClip;
+            cabinBlowerAudio.loop = true;
+            cabinBlowerAudio.playOnAwake = false;
+            cabinBlowerAudio.spatialBlend = 1f;
+            cabinBlowerAudio.minDistance = .35f;
+            cabinBlowerAudio.maxDistance = 3.2f;
+            cabinBlowerAudio.volume = 0f;
+            cabinBlowerAudio.Play();
 
-        void StepSelector()
-        {
-            if (pack && pack.Held) return;
-            detent = detent >= 3 ? 1 : detent + 1;
-            WorkshopAtmosphere.PlayRatchetClick();
-            Click(dial);
-            Refresh();
-        }
-
-        void BuildVent(Transform panel)
-        {
-            Box(panel,"Vent recess",V(0,.085f,-.051f),V(.19f,.063f,.028f),Recess);
-            for (int i=0;i<4;i++) Box(panel,"Vent louvre",V(0,.064f+i*.014f,-.070f),V(.18f,.004f,.016f),Alloy);
-            // Compact recessed automotive LCD display embedded inside the dash bezel (no floating spoiler sign).
-            var lcdBezel=Box(panel,"Dash LCD bezel",V(-.135f,.085f,-.032f),V(.078f,.032f,.010f),Recess);
-            lcdBezel.GetComponent<Collider>().enabled=false;
-            lcdBezel.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
-            ventState=Text(panel,"FAN 2",V(-.135f,.085f,-.039f),.0125f);
-            WorkshopLocale.Apply(ventState);
-            var pin=Node(panel,"Airflow ribbon pin",V(.072f,.109f,-.081f));
-            for (int i=0;i<ribbons.Length;i++)
+            var eData = new float[rate];
+            for (int i = 0; i < rate; i++)
             {
-                ribbons[i]=Node(pin,"Airflow ribbon joint",i==0?Vector3.zero:Vector3.down*.026f);
-                var strip=Box(ribbons[i],"Strip",V(0,-.013f,0),V(.017f,.027f,.0028f),Amber);
-                strip.GetComponent<Collider>().enabled=false;
-                pin=ribbons[i];
+                float t = (float)i / rate;
+                eData[i] = .14f * Mathf.Sin(2f * Mathf.PI * 34f * t) +
+                           .09f * Mathf.Sin(2f * Mathf.PI * 68f * t) +
+                           .04f * Mathf.Sin(2f * Mathf.PI * 102f * t) +
+                           ((float)rng.NextDouble() - .5f) * .03f;
             }
-            const int rate=22050;
-            float noise=0; var random=new System.Random(109); var data=new float[rate];
-            for(int i=0;i<rate;i++) { noise=noise*.89f+((float)random.NextDouble()-.5f)*.18f; data[i]=noise+.027f*Mathf.Sin(2*Mathf.PI*76*i/rate); }
-            motorSound=AudioClip.Create("Cabin blower under load",rate,1,rate,false);
-            motorSound.SetData(data,0);
-            blower=MotorAudio(panel);
+            idleClip = AudioClip.Create("AshfordIdle", rate, 1, rate, false);
+            idleClip.SetData(eData, 0);
+            engineIdleAudio = Own(car.Frame, "Engine idle audio", new Vector3(0f, .76f, 1.42f)).gameObject.AddComponent<AudioSource>();
+            engineIdleAudio.clip = idleClip;
+            engineIdleAudio.loop = true;
+            engineIdleAudio.playOnAwake = false;
+            engineIdleAudio.spatialBlend = 1f;
+            engineIdleAudio.minDistance = .65f;
+            engineIdleAudio.maxDistance = 5.5f;
+            engineIdleAudio.volume = 0f;
+            engineIdleAudio.Play();
         }
 
-        void BuildCabinBlower(Transform body)
+        void BuildCabinControls()
         {
-            // Real under-dash passenger footwell blower motor housing & live spinning squirrel-cage fan
-            // so players can physically look inside the car cabin to inspect both the dash console and blower unit.
-            var housing=Node(body,"Under-dash cabin blower",V(.44f,.54f,.35f));
-            housing.localRotation=Quaternion.Euler(18f,-66f,0f);
-            var scroll=Disc(housing,"Cabin blower scroll",Vector3.zero,.175f,.072f,Iron);
-            scroll.GetComponent<Collider>().enabled=false;
-            scroll.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
-            var duct=Rod(housing,"Dash air duct",V(0,.05f,.02f),V(.06f,.22f,-.04f),.068f,.046f,Recess);
-            duct.GetComponent<Collider>().enabled=false;
-            duct.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
-            var well=Disc(housing,"Cabin blower well",V(0,0,-.034f),.152f,.008f,Recess);
-            well.GetComponent<Collider>().enabled=false;
-            cabinImpeller=Node(housing,"Cabin blower impeller",V(0,0,-.042f));
-            if (!bladeMesh) bladeMesh=BuildBlades();
-            cabinImpeller.gameObject.AddComponent<MeshFilter>().sharedMesh=bladeMesh;
-            cabinImpeller.gameObject.AddComponent<MeshRenderer>().sharedMaterials=new[]{WorkshopToolModels.BrushedAlloy,WorkshopToolModels.SafetyOrange};
-            cabinImpeller.localScale=Vector3.one*.82f;
-            var hub=Disc(cabinImpeller,"Cabin motor hub",V(0,0,-.004f),.036f,.020f,Teal);
-            hub.GetComponent<Collider>().enabled=false;
-            hub.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
-            if (!guardMesh) guardMesh=BuildGuard();
-            var guard=Node(housing,"Cabin blower guard",V(0,0,-.056f));
-            guard.gameObject.AddComponent<MeshFilter>().sharedMesh=guardMesh;
-            guard.gameObject.AddComponent<MeshRenderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
-            guard.localScale=Vector3.one*.84f;
-        }
-        AudioSource MotorAudio(Transform at)
-        {
-            var source=at.gameObject.AddComponent<AudioSource>();
-            source.clip=motorSound; source.loop=true; source.playOnAwake=false; source.spatialBlend=1;
-            source.minDistance=.42f; source.maxDistance=3f; source.volume=0; source.dopplerLevel=0; source.Play();
-            return source;
-        }
-
-        void BuildLoadFan(Transform station)
-        {
-            var shroud=Node(station,"Known-good blower",V(.195f,.173f,.064f));
-            shroud.localRotation=Quaternion.Euler(12,0,0);
-            var housing=Disc(shroud,"Enamel fan shroud",Vector3.zero,.196f,.065f,Iron);
-            housing.GetComponent<Collider>().enabled=false;
-            var inlet=Disc(shroud,"Recessed motor housing",V(0,0,-.035f),.177f,.008f,Recess);
-            inlet.GetComponent<Collider>().enabled=false;
-            impeller=Node(shroud,"Bench blower impeller",V(0,0,-.052f));
-            if (!bladeMesh) bladeMesh=BuildBlades();
-            impeller.gameObject.AddComponent<MeshFilter>().sharedMesh=bladeMesh;
-            impeller.gameObject.AddComponent<MeshRenderer>().sharedMaterials=new[]{WorkshopProps.Finish(Alloy),WorkshopProps.Finish(Amber)};
-            var hub=Disc(impeller,"Motor hub",V(0,0,-.005f),.040f,.024f,Teal);
-            hub.GetComponent<Collider>().enabled=false;
-            var guard=Node(shroud,"Fixed intake guard",V(0,0,-.076f));
-            if (!guardMesh) guardMesh=BuildGuard();
-            guard.gameObject.AddComponent<MeshFilter>().sharedMesh=guardMesh;
-            guard.gameObject.AddComponent<MeshRenderer>().sharedMaterial=WorkshopProps.Finish(Iron);
-            for(int i=0;i<3;i++)
+            // 1. Steering-Column Ignition Key + Flush Center-Console HVAC Rotary Dial (operable by hand OR short ray!)
+            var ignAnchor = Own(car.Frame, "Steering column ignition", new Vector3(-.235f, .865f, .310f));
+            ignAnchor.localRotation = Quaternion.Euler(-8f, 18f, 0f);
+            var ignFbx = OverhaulPartLibrary.Spawn("CabinIgnitionAndHvac", ignAnchor);
+            if (ignFbx)
             {
-                var arm=Box(guard,"Guard brace",Vector3.zero,V(.184f,.0028f,.004f),Iron);
-                arm.transform.localRotation=Quaternion.Euler(0,0,15+60*i);
-                arm.GetComponent<Collider>().enabled=false;
-            }
-            // The tool can only contact the stationary guard. Moving blades have no interactors or colliders.
-            var cover=guard.gameObject.AddComponent<BoxCollider>();
-            cover.size=V(.18f,.18f,.006f);
-            testBlower=MotorAudio(shroud);
-        }
-
-        static Mesh BuildBlades()
-        {
-            const int count=5, sections=6;
-            var vertices=new List<Vector3>();
-            var metal=new List<int>(); var paint=new List<int>();
-            for(int b=0;b<count;b++)
-            {
-                int start=vertices.Count;
-                for(int i=0;i<=sections;i++)
+                var hvacPart = OverhaulPartLibrary.FindDeep(ignFbx.transform, "HvacDialAssembly");
+                if (hvacPart)
                 {
-                    float span=i/(float)sections;
-                    float r=Mathf.Lerp(.012f,.082f,span);
-                    float edge=b*360f/count-13f+32f*span*span;
-                    float chord=Mathf.Lerp(41f,24f,span);
-                    vertices.Add(Polar(r,edge,Mathf.Lerp(.006f,-.006f,span)));
-                    vertices.Add(Polar(r,edge+chord,Mathf.Lerp(.010f,.002f,span)));
-                    if(i==0) continue;
-                    int a=start+2*(i-1);
-                    var triangles=b==0 && i==sections?paint:metal;
-                    triangles.AddRange(new[]{a,a+1,a+2,a+2,a+1,a+3});
+                    hvacPart.SetParent(car.Frame, false);
+                    hvacPart.localPosition = new Vector3(.018f, .848f, .474f);
+                    hvacPart.localRotation = Quaternion.Euler(-6f, 0f, 0f);
+                    hvacPart.localScale = Vector3.one * .78f;
+                    hvacDialPivot = OverhaulPartLibrary.FindDeep(hvacPart, "HvacDialPivot") ?? hvacPart;
                 }
-            }
-            var mesh=new Mesh { name="Five swept blower blades" };
-            mesh.SetVertices(vertices); mesh.subMeshCount=2;
-            mesh.SetTriangles(metal,0); mesh.SetTriangles(paint,1);
-            mesh.RecalculateNormals(); mesh.RecalculateBounds();
-            return mesh;
-        }
-        static Vector3 Polar(float radius,float degrees,float z)
-        {
-            float a=degrees*Mathf.Deg2Rad;
-            return V(radius*Mathf.Cos(a),radius*Mathf.Sin(a),z);
-        }
-        static Mesh BuildGuard()
-        {
-            const int segments=48;
-            var vertices=new List<Vector3>(); var indices=new List<int>();
-            foreach(float r in new[]{.032f,.059f,.089f})
-            {
-                int start=vertices.Count;
-                for(int i=0;i<=segments;i++)
-                {
-                    float a=i*360f/segments;
-                    vertices.Add(Polar(r-.0015f,a,0)); vertices.Add(Polar(r+.0015f,a,0));
-                    if(i==0) continue;
-                    int j=start+(i-1)*2;
-                    indices.AddRange(new[]{j,j+2,j+1,j+1,j+2,j+3});
-                }
-            }
-            var mesh=new Mesh { name="Fixed blower intake wires" };
-            mesh.SetVertices(vertices); mesh.SetTriangles(indices,0); mesh.RecalculateNormals(); mesh.RecalculateBounds();
-            return mesh;
-        }
-
-        void ToggleAccessory()
-        {
-            if (place!=Place.Fascia || !plug) { Fail("harness","Connect the switch before applying accessory power."); return; }
-            acc=!acc;
-            if (acc) tabMask=0;
-            if (!acc) circuit.Interrupt();
-            WorkshopAtmosphere.PlayUiClick();
-            Click(fascia); Refresh();
-        }
-        void PressTab(int index)
-        {
-            if (acc || place!=Place.Fascia) { Fail("release","Switch ACC off before releasing the two amber tabs."); return; }
-            tabMask|=1<<index; WorkshopAtmosphere.PlayRatchetClick(); Click(tabs[index].transform); Refresh();
-        }
-        void TogglePlug()
-        {
-            if (acc || place!=Place.Fascia || (plug && tabMask!=3))
-            { Fail("plug","Isolate accessory power and depress both side tabs."); return; }
-            plug=!plug;
-            if (plug) tabMask=0;
-            else circuit.DisconnectCar();
-            WorkshopAtmosphere.PlayUiClick();
-            Click(connector); Refresh();
-        }
-        void ToggleRig()
-        {
-            if (place!=Place.Rig || open)
-            { Fail("load","Seat the keyed switch and close its inspection cover."); return; }
-            rigPower=!rigPower; circuit.Interrupt(); WorkshopAtmosphere.PlayUiClick(); Click(rig); Refresh();
-        }
-        void ToggleLid()
-        {
-            if (place!=Place.Rig || rigPower || pack.Held)
-            { Fail("cover","Secure the switch in the rig and turn off its supply before opening."); return; }
-            open=!open; WorkshopAtmosphere.PlayRatchetClick(); Click(lid); Refresh();
-        }
-
-        void ReleasePack(WorkshopGrab part)
-        {
-            if (place!=Place.Fascia && shift.Station==ServiceStation.Cabin && Distance(module,tray)>=.20f)
-                shift.RecordInstallAttempt();
-            Place next=Place.Tray;
-            if (Distance(module,tray)<.20f) next=Place.Tray;
-            else if (shift.Station==ServiceStation.Bench && Distance(module,rig)<.16f)
-            {
-                if (Vector3.Dot(module.forward,rig.forward)>.55f && Vector3.Dot(module.up,rig.up)>.55f) next=Place.Rig;
-                else Fail("key","Align the selector toward you and the cover upward.");
-            }
-            else if (shift.Station==ServiceStation.Cabin && Distance(module,fascia)<.16f && !open)
-                next=Place.Fascia;
-            else Fail("carry","Put the switch in the cart tray, fascia or keyed test shoe.");
-            if (place==Place.Fascia && next!=Place.Fascia) circuit.DisconnectCar();
-            if (next!=place) { rigPower=false; circuit.Interrupt(); }
-            place=next;
-            part.Dock(place==Place.Tray?tray:place==Place.Rig?rig:fascia,Vector3.zero,Quaternion.identity);
-            Refresh();
-        }
-        void Update()
-        {
-            if (!pack) return;
-            if (shift.Paused) { blower.volume=testBlower.volume=0; return; }
-            if (shift.PanelOpen) { TickCircuit(Time.deltaTime); return; }
-            if (dialGrip.Held && !pack.Held)
-            {
-                if (epoch!=shift.Player.TrackingEpoch) dialMotion=0;
-                TurnSelector(dialGrip.Read(shift.Player));
-            }
-            else { dialGrip.Read(shift.Player); dialMotion=0; }
-            epoch=shift.Player.TrackingEpoch;
-            TickCircuit(Time.deltaTime);
-            ReadBrush();
-        }
-        void TurnSelector(float degrees)
-        {
-            dialMotion+=degrees;
-            if (Mathf.Abs(dialMotion)<23) return;
-            detent=Mathf.Clamp(detent+(dialMotion>0?-1:1),1,3);
-            dialMotion=0; WorkshopAtmosphere.PlayRatchetClick(); Click(dial); Refresh();
-        }
-        void TickCircuit(float dt)
-        {
-            bool bench=place==Place.Rig;
-            bool connected=!pack.Held && (bench ? rigPower && !open : place==Place.Fascia && acc && plug);
-            bool observing = bench ? shift.Station==ServiceStation.Bench : shift.Station==ServiceStation.Cabin;
-            circuit.Sample(detent,connected,bench,dt,observing && !shift.PanelOpen);
-            bool airflow=connected && !bench && circuit.Output;
-            float targetSpeed=bench && connected && circuit.Output ? (detent==1?150f:detent==2?295f:465f) : 0;
-            float priorSpeed=impellerSpeed;
-            float acceleration=targetSpeed>priorSpeed?1050f:740f;
-            impellerSpeed=Mathf.MoveTowards(priorSpeed,targetSpeed,acceleration*dt);
-            // Integrate the portion of the frame spent accelerating, including the final coast to rest.
-            float rampTime=Mathf.Min(dt,Mathf.Abs(targetSpeed-priorSpeed)/acceleration);
-            float angle=(priorSpeed+impellerSpeed)*.5f*rampTime + impellerSpeed*(dt-rampTime);
-            impeller.Rotate(0,0,-angle,Space.Self);
-            if (cabinImpeller)
-            {
-                float cabinTarget=airflow ? (detent==1?160f:detent==2?310f:480f) : 0f;
-                cabinImpellerSpeed=Mathf.MoveTowards(cabinImpellerSpeed,cabinTarget,(cabinTarget>cabinImpellerSpeed?980f:680f)*dt);
-                cabinImpeller.Rotate(0,0,-cabinImpellerSpeed*dt,Space.Self);
-            }
-            float fanSpeed=impellerSpeed/465f;
-            testBlower.volume=fanSpeed*.65f; testBlower.pitch=.57f+fanSpeed*.73f;
-            windTime+=dt;
-            for (int i=0;i<ribbons.Length;i++)
-            {
-                float bend=airflow ? (i==0?24+detent*12:4)+Mathf.Sin(windTime*(7+detent*3)-i*.65f)*(2+detent) : 0;
-                ribbons[i].localRotation=Quaternion.Slerp(ribbons[i].localRotation,Quaternion.Euler(bend,0,0),dt*12);
-            }
-            blower.volume=Mathf.MoveTowards(blower.volume,airflow?.27f+detent*.16f:0,dt*4);
-            blower.pitch=.65f+detent*.22f;
-            if (StateBits()!=observedState) Refresh();
-            int output=bench && rigPower ? detent*(circuit.Output?1:-1) : 0;
-            if (output!=drawnLamps)
-            {
-                drawnLamps=output;
-                RefreshRigReadout(output);
-                for (int i=0;i<3;i++) Tint(lamps[i],output==i+1?Green:Recess);
-            }
-        }
-        void ReadBrush()
-        {
-            if (!brush.Held || !shift.Player.HandOperational(brush.interactorsSelecting[0].transform))
-            { brushOnTrack=false; return; }
-            ApplyBrushTip(brushTip.position);
-        }
-        void ApplyBrushTip(Vector3 world)
-        {
-            if(place!=Place.Rig || rigPower || !open) { brushOnTrack=false; return; }
-            var tip=module.InverseTransformPoint(world);
-            var p=track[1].transform.localPosition;
-            bool touching=Mathf.Abs(tip.x-p.x)<.028f && Mathf.Abs(tip.y-p.y)<.027f && Mathf.Abs(tip.z)<.064f;
-            if (touching && brushOnTrack)
-            {
-                float stroke=(tip-lastTip).magnitude;
-                if (stroke<.035f)
-                {
-                    wipe+=stroke*(shift.Run.HasUpgrade(ToolUpgrade.ProKit) ? 1.8f : 1f);
-                    corrosion.localScale=new Vector3(1,1,Mathf.Clamp01(1-wipe/.085f));
-                }
-                if (wipe>=.085f && circuit.Clean(2,rigPower,open))
-                {
-                    Click(brushTip);
-                    if (!celebratedClean) { celebratedClean=true; WorkshopAtmosphere.CelebrateStep(track[1].transform.position); }
-                    Refresh();
-                }
-            }
-            brushOnTrack=touching; lastTip=tip;
-        }
-
-        string Evidence()
-        {
-            string before=circuit.CarDropout?"Speed 2 cut out in the car. ":"";
-            if (circuit.BenchDropout) before+="Known load reproduced dropout. ";
-            if (circuit.Repaired) before+="Centre contact cleaned. ";
-            if (circuit.BenchPassed) before+="Three bench loads stable. ";
-            else if ((circuit.VerifiedBenchDetents&2)!=0) before+="Repaired second load stable. ";
-            if (circuit.VerifiedCarDetents!=0) before+="Car outputs "+Mask(circuit.VerifiedCarDetents)+".";
-            return before.Length==0?"Pre-repair observation pending.":before.TrimEnd();
-        }
-        int StateBits() => (circuit.CarDropout?1:0) | (circuit.BenchDropout?2:0) | (circuit.Repaired?4:0)
-            | (circuit.VerifiedBenchDetents<<3) | (circuit.VerifiedCarDetents<<6);
-        static string Mask(int bits) => ((bits&1)!=0?"1":"–")+" / "+((bits&2)!=0?"2":"–")+" / "+((bits&4)!=0?"3":"–");
-        void Refresh()
-        {
-            observedState=StateBits();
-            drawnLamps=int.MinValue;
-            Tint(accLamp,acc?Green:Recess); Tint(rigLamp,rigPower?Green:Recess);
-            for (int i=0;i<2;i++) Tint(tabs[i],(tabMask&(1<<i))!=0?Teal:Amber);
-            connector.localPosition=V(.153f,-.041f,plug?-.066f:-.110f);
-            lid.localRotation=Quaternion.Euler(open?86:0,0,0);
-            dial.localRotation=Quaternion.Euler(0,0,45-(detent-1)*45);
-            dialNumber.text=detent.ToString();
-            RefreshVentReadout();
-            ventState.color=circuit.Verified ? Green : Alloy;
-            corrosion.gameObject.SetActive(open && !circuit.Repaired);
-            Tint(track[1],circuit.Repaired?Amber:Recess);
-            if (circuit.Repaired) track[1].GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MachinedBrass;
-            if (circuit.BenchPassed && !celebratedBench) { celebratedBench=true; WorkshopAtmosphere.CelebrateStep(rig.position); }
-            bool verified=circuit.Verified && place==Place.Fascia && plug && acc;
-            if (verified && !celebratedCircuit) { celebratedCircuit=true; WorkshopAtmosphere.CelebrateStep(ribbons[0].position); }
-            shift.SetVerified(verified);
-            string goal,hint;
-            if (verified)
-            {
-                goal=WorkshopLocale.Tr("Hatchback blower verified","两厢车空调鼓风机检修完成");
-                hint=WorkshopLocale.Tr("Speeds 1, 2 and 3 all blow steadily in the car. Press Hand over below to invoice.",
-                    "车内 1/2/3 档出风全部稳定正常。点击下方「交车」回前台结账。");
-            }
-            else if (place==Place.Tray)
-            {
-                goal=circuit.Repaired
-                    ? WorkshopLocale.Tr("Return the switch to the hatchback","把开关装回两厢车")
-                    : WorkshopLocale.Tr("Take the switch to the test bench","把开关带到工作台测试");
-                hint=WorkshopLocale.Tr("Move using Stations (or button below). Lift the switch from the cart and seat it in the slot.",
-                    "点击下方工位按钮前往。从工具车拿起开关模块装入定位槽。");
-            }
-            else if (place==Place.Rig)
-            {
-                goal=circuit.Repaired
-                    ? (circuit.BenchPassed
-                        ? WorkshopLocale.Tr("Return the switch to the vehicle","将开关带回车辆装车")
-                        : WorkshopLocale.Tr("Retest 1 / 2 / 3 on the bench rig","在台架复测 1/2/3 档"))
-                    : WorkshopLocale.Tr("Find the failing circuit","排查二档断风触点");
-                hint=circuit.Repaired
-                    ? WorkshopLocale.Tr("Close the lid, power the rig and pause at each speed (twist knob or tap teal button). Power off before moving to cart.",
-                        "合盖通电后逐档停顿测试 1/2/3 档（可拧旋钮或点蓝绿键换挡）。测完断电再放回工具车。")
-                    : WorkshopLocale.Tr("Power the rig and hold speed 2. Isolate supply, open cover, then scrub the dark centre track with the cleaning pencil.",
-                        "通电停在 2 档复现断风；断电掀开盖板，用清洁笔擦亮发黑的中间铜触点。");
-            }
-            else if (circuit.Repaired && (circuit.VerifiedBenchDetents&2)==0)
-            {
-                goal=WorkshopLocale.Tr("Prove speed 2 on the bench rig","在工作台验证二档恢复");
-                hint=WorkshopLocale.Tr("Isolate and transfer the switch to the rig. Power up and hold speed 2.",
-                    "先断电并将开关放上工作台测试座，通电停在 2 档确认负载稳定。");
-            }
-            else if (circuit.Repaired)
-            {
-                goal=WorkshopLocale.Tr("Check speeds 1 / 2 / 3 in the car","在车内逐档测试 1/2/3 档");
-                hint=WorkshopLocale.Tr("Latch the plug, turn ACC on and test each speed (twist knob or tap teal button) while watching the airflow ribbon.",
-                    "插回线束、打开 ACC 电源，逐档切换 1/2/3 档观察出风口飘带。");
+                keyPivot = OverhaulPartLibrary.FindDeep(ignFbx.transform, "KeyPivot") ?? ignAnchor;
             }
             else
             {
-                goal=acc
-                    ? (circuit.CarDropout
-                        ? WorkshopLocale.Tr("Speed 2 cut out — turn ACC off to pull switch","已发现 2 档断风：关闭 ACC 并拆下开关")
-                        : WorkshopLocale.Tr("Inspect cabin blower speeds inside car","查看车内仪表台与鼓风机各档出风"))
-                    : WorkshopLocale.Tr("Remove the isolated blower switch","拆下已断电的鼓风机开关");
-                hint=acc
-                    ? WorkshopLocale.Tr("Look inside the open passenger cabin. Test speeds 1 / 2 / 3 (twist knob or tap teal button), watch the vent ribbon & footwell blower, then press ACC off.",
-                        "查看副驾车厢仪表台与下方鼓风机，逐档试切 1/2/3 档观察出风飘带与风机运转，确认故障后按橙色 ACC 断电。")
-                    : WorkshopLocale.Tr("Press both amber tabs and the teal plug latch. Grip the switch housing and put it in the cart tray.",
-                        "按下两侧橙色卡扣和青色插头锁扣，抓起开关放入工具车托盘。");
+                keyPivot = Node(ignAnchor, "FallbackKeyPivot", Vector3.zero);
+                var kBox = Box(keyPivot, "KeyFob", V(0, 0, -.02f), V(.012f, .028f, .042f), Recess);
+                kBox.GetComponent<Collider>().enabled = false;
+                var hvacFallback = Own(car.Frame, "Center HVAC dial", new Vector3(.02f, .855f, .452f));
+                hvacFallback.localRotation = Quaternion.Euler(-10f, 0f, 0f);
+                hvacDialPivot = Node(hvacFallback, "FallbackDial", Vector3.zero);
+                var knob = WorkshopProps.Node(hvacDialPivot, "Knob", Vector3.zero);
+                knob.AddComponent<MeshFilter>().sharedMesh = WorkshopToolModels.BuildKnurledKnobMesh(.048f, .024f);
+                knob.AddComponent<MeshRenderer>().sharedMaterial = WorkshopToolModels.MatteRubber;
             }
-            shift.SetInstruction(goal,hint,Evidence());
-        }
-        void RefreshReadoutLanguage()
-        {
-            RefreshVentReadout();
-            RefreshRigReadout(place==Place.Rig && rigPower ? detent*(circuit.Output?1:-1) : 0);
+
+            var keyHit = Node(keyPivot, "Ignition key trigger", new Vector3(0, 0, -.02f));
+            keyHit.gameObject.SetActive(false);
+            var keyCol = keyHit.gameObject.AddComponent<BoxCollider>();
+            keyCol.size = new Vector3(.085f, .085f, .095f);
+            keyCol.isTrigger = true;
+            var keyBtn = WorkshopProps.Button(keyHit.gameObject, CycleIgnitionKey);
+            keyBtn.MaxRayDistance = 1.65f;
+            keyBtn.PromptProvider = () => keyPos == KeyPos.Off
+                ? WorkshopLocale.Tr("Trigger · Turn ignition ON", "扳机 · 拧钥匙通电")
+                : keyPos == KeyPos.AccOn
+                    ? WorkshopLocale.Tr("Trigger · Crank starter", "扳机 · 拧钥匙点火")
+                    : WorkshopLocale.Tr("Trigger · Turn ignition OFF", "扳机 · 关闭点火");
+            keyBtn.colliders.Clear();
+            keyBtn.colliders.Add(keyCol);
+            keyHit.gameObject.SetActive(true);
+
+            var dialHit = Node(hvacDialPivot, "HVAC speed dial trigger", Vector3.zero);
+            dialHit.gameObject.SetActive(false);
+            var dialCol = dialHit.gameObject.AddComponent<BoxCollider>();
+            dialCol.size = new Vector3(.095f, .095f, .080f);
+            dialCol.isTrigger = true;
+            var dialBtn = WorkshopProps.Button(dialHit.gameObject, CycleFanSpeed);
+            dialBtn.MaxRayDistance = 1.65f;
+            dialBtn.PromptProvider = () => WorkshopLocale.Tr("Trigger · Cycle fan speed 1/2/3", "扳机 · 切换空调 1/2/3 档");
+            dialBtn.colliders.Clear();
+            dialBtn.colliders.Add(dialCol);
+            dialHit.gameObject.SetActive(true);
+
+            var hvacLabelNode = Own(car.Frame, "HVAC readout", new Vector3(.018f, .892f, .464f));
+            hvacLabelNode.localRotation = Quaternion.Euler(8f, 0f, 0f);
+            hvacReadout = Text(hvacLabelNode, "OFF", Vector3.zero, .014f);
+            hvacReadout.color = Alloy;
+            WorkshopLocale.Apply(hvacReadout);
+
+            // 2. Diegetic Flush Instrument Cluster Telltale Lenses embedded directly in the upper binnacle warning strip!
+            var cluster = Own(car.Frame, "Embedded gauge telltales", new Vector3(-.393f, 1.064f, .482f));
+            cluster.localRotation = Quaternion.Euler(8f, 0f, 0f);
+            lampBattery = MakeFlushTelltale(cluster, "BAT", -.044f);
+            lampOil = MakeFlushTelltale(cluster, "OIL", 0f);
+            lampHvac = MakeFlushTelltale(cluster, "FAN", .044f);
+            dashStatusText = Text(cluster, "", new Vector3(0, -.092f, -.004f), .0095f);
+            dashStatusText.color = Alloy;
+            WorkshopLocale.Apply(dashStatusText);
         }
 
-        void RefreshVentReadout()
+        Renderer MakeFlushTelltale(Transform parent, string caption, float x)
         {
-            // Authentic embedded HVAC LCD display (never spoils the fault in floating text).
-            SetLocalizedText(ventState,circuit.Verified ? WorkshopLocale.Tr("HVAC OK","出风正常") :
-                !acc || !plug ? WorkshopLocale.Tr("OFF","已关") :
-                WorkshopLocale.Tr("SPD "+detent,detent+" 档"));
+            var bulb = Box(parent, caption + " telltale lens", new Vector3(x, .005f, 0f), new Vector3(.028f, .0095f, .0016f), Recess);
+            bulb.GetComponent<Collider>().enabled = false;
+            var r = bulb.GetComponent<Renderer>();
+            r.sharedMaterial = OverhaulPartLibrary.DashOffMat;
+            var t = Text(parent, caption, new Vector3(x, .005f, -.0018f), .0074f);
+            t.color = new Color(1f, 1f, 1f, .92f);
+            t.fontStyle = FontStyles.Bold;
+            return r;
         }
 
-        void RefreshRigReadout(int output)
+        void BuildHiddenUnderdashBlowerService()
         {
-            SetLocalizedText(rigDisplay,output==0 ? WorkshopLocale.Tr("ISOLATED","电源已隔离") :
-                WorkshopLocale.Tr("DETENT "+detent+"    "+(output>0?"LOAD ON":"OPEN"),
-                    detent+" 档    "+(output>0?"负载运行":"断路")));
+            // Flush passenger lower dash mounting frame recessed cleanly into Ashford64's lower glovebox underside (Z >= 0.48m)!
+            var underdashAnchor = Own(car.Frame, "Passenger underdash assembly", new Vector3(.435f, .615f, .512f));
+            underdashAnchor.localRotation = Quaternion.Euler(14f, 0f, 0f);
+
+            var trimFbx = OverhaulPartLibrary.Spawn("PassengerUnderdashTrim", underdashAnchor);
+            Transform coverVisual = null, plenumVisual = null;
+            if (trimFbx)
+            {
+                coverVisual = OverhaulPartLibrary.FindDeep(trimFbx.transform, "UnderdashTrimCoverRoot");
+                plenumVisual = OverhaulPartLibrary.FindDeep(trimFbx.transform, "HvacPlenumCavityRoot");
+                if (coverVisual) coverVisual.SetParent(null, false);
+                if (plenumVisual)
+                {
+                    plenumVisual.SetParent(underdashAnchor, false);
+                    plenumVisual.localPosition = new Vector3(0f, 0f, .004f);
+                    plenumVisual.localRotation = Quaternion.identity;
+                }
+            }
+            if (!plenumVisual)
+            {
+                var fallbackDuct = Box(underdashAnchor, "Fallback plenum", new Vector3(0f, .01f, .065f), new Vector3(.32f, .13f, .09f), Recess);
+                fallbackDuct.GetComponent<Collider>().enabled = false;
+                fallbackDuct.GetComponent<Renderer>().sharedMaterial = WorkshopToolModels.DarkGunmetal;
+            }
+
+            // Deep recessed blower resistor socket + 4-pin harness plug INSIDE the concealed plenum!
+            resistorSeat = Node(underdashAnchor, "Recessed blower resistor socket", new Vector3(-.042f, .012f, .048f));
+            blowerPlugBtn = Key(underdashAnchor, "Blower 4-pin harness plug", new Vector3(.028f, -.010f, .034f), new Vector3(.046f, .034f, .040f), Teal, ToggleBlowerPlug);
+            blowerPlugBtn.GetComponent<MeshFilter>().sharedMesh = WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            blowerPlugBtn.GetComponent<Renderer>().sharedMaterial = WorkshopToolModels.AnodizedTeal;
+            blowerPlugBtn.GetComponent<BoxCollider>().isTrigger = true;
+            var plugPush = blowerPlugBtn.GetComponent<WorkshopPushButton>();
+            plugPush.MaxRayDistance = 1.65f;
+            plugPush.PromptProvider = () => blowerPlugged
+                ? WorkshopLocale.Tr("Trigger · Unplug 4-pin harness", "扳机 · 拔下 4 针防水插头")
+                : WorkshopLocale.Tr("Trigger · Reconnect 4-pin harness", "扳机 · 插回 4 针防水插头");
+
+            // Removable flush factory vinyl kick-panel cover + 2 real hex trim bolts!
+            trimCoverSeat = Node(underdashAnchor, "Underdash trim cover seat", Vector3.zero);
+            float surface = CartSurfaceY();
+            trimCartSlot = Own(shift.Cart, "Trim panel rest", new Vector3(0f, surface + .035f, -.25f));
+
+            var coverRoot = Own(trimCoverSeat, "Passenger under-dash trim panel", Vector3.zero);
+            var coverCol = coverRoot.gameObject.AddComponent<BoxCollider>();
+            coverCol.size = new Vector3(.38f, .155f, .032f);
+            if (coverVisual)
+            {
+                coverVisual.SetParent(coverRoot, false);
+                coverVisual.localPosition = Vector3.zero;
+                coverVisual.localRotation = Quaternion.identity;
+            }
+            else
+            {
+                var fbCover = Box(coverRoot, "Fallback trim cover", Vector3.zero, new Vector3(.37f, .15f, .014f), Recess);
+                fbCover.GetComponent<Collider>().enabled = false;
+                fbCover.GetComponent<Renderer>().sharedMaterial = OverhaulPartLibrary.TrimVinylMat;
+            }
+            trimCoverGrab = Pickable(coverRoot, coverCol, ReleaseTrimCover);
+            trimCoverGrab.AllowRayGrab = true;
+            trimCoverGrab.MaxRayGrabDistance = 1.85f;
+            trimCoverGrab.CanGrab = () => !resistorRepaired && AllTrimBolts(0) &&
+                (bodyAccess.PassengerDoorOpen || bodyAccess.SeatedPassenger || trimRemoved);
+            trimCoverGrab.LockedPrompt = WorkshopLocale.Tr("Unscrew the 2 lower bolts with the ratchet first", "先用棘轮松开下方 2 颗护板螺丝");
+            trimCoverGhost = new PartFitGhost(trimCoverSeat, coverRoot);
+
+            // 2 real ratchet-operable hex screws along the lower mounting tabs of the kick-panel!
+            float[] tabX = { -.148f, .148f };
+            for (int i = 0; i < 2; i++)
+            {
+                var tb = new SocketFastener(underdashAnchor, "Underdash trim screw " + (i + 1),
+                    new Vector3(tabX[i], -.068f, -.008f), new MechanicalBolt(true, OnTrimBoltChanged));
+                tb.Socket.localRotation = Quaternion.Euler(-90f, 0f, 0f); // Bolt head faces outward (-Z) toward passenger footwell!
+                tb.Head.GetComponent<MeshFilter>().sharedMesh = boltHexMesh;
+                tb.AllowsTurn = loosen => (bodyAccess.PassengerDoorOpen || bodyAccess.SeatedPassenger) &&
+                    (loosen ? !trimRemoved : (newResistorInstalled && blowerPlugged && trimRefitted));
+                trimBolts[i] = tb;
+                allFasteners.Add(tb);
+            }
+
+            // Cart slots for blower modules
+            resistorUsedSlot = Own(shift.Cart, "Used resistor slot", new Vector3(-.22f, surface + .034f, -.47f));
+            resistorNewSlot = Own(shift.Cart, "New resistor slot", new Vector3(-.02f, surface + .034f, -.47f));
+            AddCartSlotMarker(shift.Cart, new Vector3(-.22f, surface + .002f, -.47f), .14f, .10f, WorkshopLocale.Tr("OLD HVAC", "旧鼓风机模块"));
+            AddCartSlotMarker(shift.Cart, new Vector3(-.02f, surface + .002f, -.47f), .14f, .10f, WorkshopLocale.Tr("NEW HVAC", "新鼓风机模块"));
+
+            oldResistor = CreateResistorGrab("Burnt blower resistor", resistorSeat, worn: true, ReleaseOldResistor);
+            oldResistor.AllowRayGrab = true;
+            oldResistor.MaxRayGrabDistance = 1.75f;
+            oldResistor.CanGrab = () => trimRemoved && (!blowerPlugged || oldResistorExtracted);
+            oldResistor.LockedPrompt = WorkshopLocale.Tr("Unplug the teal 4-pin harness first", "请先扳机拔下青色 4 针插头");
+
+            newResistor = CreateResistorGrab("New blower resistor", resistorNewSlot, worn: false, ReleaseNewResistor);
+            newResistor.AllowRayGrab = true;
+            newResistor.MaxRayGrabDistance = 1.85f;
+            newResistor.CanGrab = () => !resistorRepaired && (!newResistorInstalled || !blowerPlugged);
+            resistorGhost = new PartFitGhost(resistorSeat, newResistor.transform);
+        }
+
+        WorkshopGrab CreateResistorGrab(string title, Transform home, bool worn, System.Action<WorkshopGrab> onRelease)
+        {
+            var root = Own(home, title, Vector3.zero);
+            var col = root.gameObject.AddComponent<BoxCollider>();
+            col.size = new Vector3(.105f, .068f, .062f);
+            var fbx = OverhaulPartLibrary.Spawn("BlowerResistorModule", root, Vector3.zero, Quaternion.Euler(-90f, 0f, 0f));
+            if (fbx && worn)
+            {
+                foreach (var r in fbx.GetComponentsInChildren<MeshRenderer>(true))
+                    if (r.name.Contains("CoolingFin") || r.name.Contains("Heatsink"))
+                        r.sharedMaterial = OverhaulPartLibrary.OxidizedBurnMat;
+            }
+            else if (!fbx)
+            {
+                var box = Box(root, "Resistor body", Vector3.zero, new Vector3(.092f, .052f, .042f), worn ? Recess : Alloy);
+                box.GetComponent<Collider>().enabled = false;
+                box.GetComponent<Renderer>().sharedMaterial = worn ? OverhaulPartLibrary.OxidizedBurnMat : WorkshopToolModels.BrushedAlloy;
+            }
+            return Pickable(root, col, onRelease);
+        }
+
+        void BuildBatteryService()
+        {
+            var battOrig = car.Part("Battery");
+            Vector3 battCenterLocal = car.Frame.InverseTransformPoint(battOrig.GetComponent<Renderer>().bounds.center);
+            batterySeat = Own(car.Frame, "Battery tray seat", battCenterLocal);
+            batterySeat.localRotation = Quaternion.identity;
+            car.Visible("Battery", false);
+            car.Visible("BatteryClamps", true);
+            car.Visible("BatteryClampsLoose", false);
+            if (car.HasPart("BatteryRetainer")) car.Visible("BatteryRetainer", true);
+
+            // 1) Base hold-down retainer bolt + 2) Positive terminal clamp bolt
+            retainerBolt = new SocketFastener(car.Frame, "Battery hold-down bolt", new Vector3(.425f, .645f, 1.622f),
+                new MechanicalBolt(true, OnBatteryBoltChanged));
+            retainerBolt.Head.GetComponent<MeshFilter>().sharedMesh = boltHexMesh;
+            retainerBolt.AllowsTurn = loosen => bodyAccess.HoodOpen && (loosen ? !oldBatteryExtracted : batterySwapped);
+            allFasteners.Add(retainerBolt);
+
+            clampBolt = new SocketFastener(car.Frame, "Battery clamp nut", new Vector3(.429f, .792f, 1.405f),
+                new MechanicalBolt(true, OnBatteryBoltChanged));
+            clampBolt.Head.GetComponent<MeshFilter>().sharedMesh = boltHexMesh;
+            clampBolt.AllowsTurn = loosen => bodyAccess.HoodOpen && (loosen ? !oldBatteryExtracted : batterySwapped);
+            allFasteners.Add(clampBolt);
+
+            float surface = CartSurfaceY();
+            batteryUsedSlot = Own(shift.Cart, "Used battery slot", new Vector3(-.19f, surface + .110f, -.25f));
+            batteryNewSlot = Own(shift.Cart, "New battery slot", new Vector3(.17f, surface + .110f, -.25f));
+            AddCartSlotMarker(shift.Cart, new Vector3(-.19f, surface + .002f, -.25f), .24f, .20f, WorkshopLocale.Tr("OLD BATTERY", "旧蓄电池"));
+            AddCartSlotMarker(shift.Cart, new Vector3(.17f, surface + .002f, -.25f), .24f, .20f, WorkshopLocale.Tr("NEW BATTERY", "新蓄电池"));
+
+            oldBattery = CreateBatteryGrab("Weak 12V battery", batterySeat, worn: true, ReleaseOldBattery);
+            oldBattery.AllowRayGrab = true;
+            oldBattery.MaxRayGrabDistance = 1.75f;
+            oldBattery.CanGrab = () => oldBatteryExtracted || (bodyAccess.HoodOpen && clampBolt.Steps == 0 && retainerBolt.Steps == 0);
+            oldBattery.LockedPrompt = WorkshopLocale.Tr("Unbolt hold-down bar & terminal clamp with ratchet first", "先用棘轮松开电瓶压条与极柱卡箍螺栓");
+
+            newBattery = CreateBatteryGrab("Fresh 12V battery", batteryNewSlot, worn: false, ReleaseNewBattery);
+            newBattery.AllowRayGrab = true;
+            newBattery.MaxRayGrabDistance = 1.85f;
+            newBattery.CanGrab = () => !batterySecured && (!batterySwapped || (clampBolt.Steps == 0 && retainerBolt.Steps == 0));
+            batteryGhost = new PartFitGhost(batterySeat, newBattery.transform);
+        }
+
+        WorkshopGrab CreateBatteryGrab(string title, Transform home, bool worn, System.Action<WorkshopGrab> onRelease)
+        {
+            var battSource = car.Part("Battery");
+            var root = Own(car.Frame, title, Vector3.zero);
+            root.SetPositionAndRotation(battSource.position, car.Frame.rotation);
+            var col = root.gameObject.AddComponent<BoxCollider>();
+            col.size = new Vector3(.25f, .21f, .22f);
+            var copy = car.CopyVisual("Battery", root);
+            if (copy)
+            {
+                Vector3 localCenter = root.InverseTransformPoint(copy.bounds.center);
+                copy.transform.localPosition -= localCenter;
+                if (worn)
+                {
+                    var mpb = new MaterialPropertyBlock();
+                    mpb.SetColor("_BaseColor", new Color(.56f, .50f, .44f, 1f));
+                    copy.SetPropertyBlock(mpb);
+                }
+            }
+            var badge = Box(root, worn ? "Corroded badge" : "Fresh charge badge", new Vector3(0, .108f, 0), new Vector3(.12f, .006f, .042f), worn ? Red : Green);
+            badge.GetComponent<Collider>().enabled = false;
+            var grab = Pickable(root, col, onRelease);
+            grab.Dock(home, Vector3.zero, Quaternion.identity);
+            return grab;
+        }
+
+        void BuildValveCoverAndCamshaftService()
+        {
+            var coverOrig = car.Part("ValveCover");
+            Vector3 coverCenterLocal = car.Frame.InverseTransformPoint(coverOrig.GetComponent<Renderer>().bounds.center);
+            coverSeat = Own(car.Frame, "Valve cover seat", coverCenterLocal);
+            coverSeat.localRotation = Quaternion.identity;
+            car.Visible("ValveCover", false);
+
+            // Real 3D OHC camshaft, 8 cam lobes, bearing bridges & timing sprocket hidden inside the head!
+            var camHeadAnchor = Own(car.Frame, "OHC camshaft valvetrain interior", new Vector3(0f, .758f, 1.415f));
+            OverhaulPartLibrary.Spawn("CamshaftHeadInterior", camHeadAnchor);
+
+            gasketSeat = Own(car.Frame, "Cylinder head gasket seat", new Vector3(0f, .768f, 1.415f));
+
+            Vector3[] boltPositions =
+            {
+                new Vector3(.194f, .825f, 1.669f),
+                new Vector3(-.194f, .825f, 1.669f),
+                new Vector3(.194f, .825f, 1.161f),
+                new Vector3(-.194f, .825f, 1.161f),
+            };
+            string[] staticBolts = { "ValveBolt1", "ValveBolt2", "ValveBolt3", "ValveBolt4" };
+            for (int i = 0; i < 4; i++)
+            {
+                if (car.HasPart(staticBolts[i])) car.Visible(staticBolts[i], false);
+                var bolt = new SocketFastener(car.Frame, "Valve cover bolt " + (i + 1), boltPositions[i],
+                    new MechanicalBolt(true, OnValveBoltChanged));
+                bolt.Head.GetComponent<MeshFilter>().sharedMesh = boltHexMesh;
+                bolt.AllowsTurn = loosen => bodyAccess.HoodOpen && (loosen ? !oldCoverExtracted : coverSwapped);
+                valveBolts[i] = bolt;
+                allFasteners.Add(bolt);
+            }
+
+            // Wet oil sludge film around the machined camshaft head flange (wiped clean by microfiber cloth!)
+            oilResidueGroup = Own(car.Frame, "Cylinder head oil residue", new Vector3(0f, .769f, 1.415f)).gameObject;
+            foreach (float sx in new[] { -.188f, .188f })
+            {
+                var strip = Box(oilResidueGroup.transform, "Oil leak strip", new Vector3(sx, 0f, 0f), new Vector3(.028f, .005f, .52f), Recess);
+                strip.GetComponent<Collider>().enabled = false;
+                strip.GetComponent<Renderer>().sharedMaterial = OverhaulPartLibrary.OilSheenMat;
+            }
+            foreach (float sz in new[] { -.255f, .255f })
+            {
+                var strip = Box(oilResidueGroup.transform, "Oil leak end", new Vector3(0f, 0f, sz), new Vector3(.40f, .005f, .028f), Recess);
+                strip.GetComponent<Collider>().enabled = false;
+                strip.GetComponent<Renderer>().sharedMaterial = OverhaulPartLibrary.OilSheenMat;
+            }
+
+            float surface = CartSurfaceY();
+            coverUsedSlot = Own(shift.Cart, "Used cover slot", new Vector3(-.19f, surface + .062f, .16f));
+            coverNewSlot = Own(shift.Cart, "New cover slot", new Vector3(.17f, surface + .062f, .16f));
+            gasketSlot = Own(shift.Cart, "New gasket slot", new Vector3(-.19f, surface + .018f, .46f));
+            ragRest = Own(shift.Cart, "Oil rag slot", new Vector3(.19f, surface + .024f, -.47f));
+            AddCartSlotMarker(shift.Cart, new Vector3(-.19f, surface + .002f, .16f), .22f, .28f, WorkshopLocale.Tr("OLD COVER", "旧气门室盖"));
+            AddCartSlotMarker(shift.Cart, new Vector3(.17f, surface + .002f, .16f), .22f, .28f, WorkshopLocale.Tr("NEW COVER", "新气门室盖"));
+            AddCartSlotMarker(shift.Cart, new Vector3(-.19f, surface + .002f, .46f), .20f, .18f, WorkshopLocale.Tr("GASKET", "新密封垫"));
+            AddCartSlotMarker(shift.Cart, new Vector3(.19f, surface + .002f, -.47f), .16f, .12f, WorkshopLocale.Tr("OIL RAG", "擦油布"));
+
+            oldCover = CreateValveCoverGrab("Oily valve cover", coverSeat, oily: true, ReleaseOldCover);
+            oldCover.AllowRayGrab = true;
+            oldCover.MaxRayGrabDistance = 1.75f;
+            oldCover.CanGrab = () => oldCoverExtracted || (bodyAccess.HoodOpen && AllValveBolts(0));
+            oldCover.LockedPrompt = WorkshopLocale.Tr("Unbolt all 4 valve cover bolts with the ratchet first", "先用棘轮松开四周 4 颗气门室盖螺栓");
+
+            newCover = CreateValveCoverGrab("Clean valve cover", coverNewSlot, oily: false, ReleaseNewCover);
+            newCover.AllowRayGrab = true;
+            newCover.MaxRayGrabDistance = 1.85f;
+            newCover.CanGrab = () => !coverSecured && (!coverSwapped || AllValveBolts(0));
+            coverGhost = new PartFitGhost(coverSeat, newCover.transform);
+
+            var gasketRoot = Own(gasketSlot, "New rubber valve gasket", Vector3.zero);
+            var gCol = gasketRoot.gameObject.AddComponent<BoxCollider>();
+            gCol.size = new Vector3(.38f, .032f, .50f);
+            var gFbx = OverhaulPartLibrary.Spawn("ValveCoverGasket", gasketRoot);
+            Transform ragVisual = null;
+            if (gFbx)
+            {
+                ragVisual = OverhaulPartLibrary.FindDeep(gFbx.transform, "OilWipeRagRoot");
+                if (ragVisual) ragVisual.SetParent(null, false);
+                gasketRoot.localScale = Vector3.one * .52f;
+            }
+            else
+            {
+                var fb = Box(gasketRoot, "Fallback gasket", Vector3.zero, new Vector3(.36f, .012f, .48f), Teal);
+                fb.GetComponent<Collider>().enabled = false;
+            }
+            gasketGrab = Pickable(gasketRoot, gCol, ReleaseGasket);
+            gasketGrab.AllowRayGrab = true;
+            gasketGrab.MaxRayGrabDistance = 1.85f;
+            gasketGrab.CanGrab = () => !gasketFitted;
+            gasketGhost = new PartFitGhost(gasketSeat, gasketRoot, 1f);
+
+            var ragRoot = Own(ragRest, "Shop oil wipe rag", Vector3.zero);
+            var rCol = ragRoot.gameObject.AddComponent<BoxCollider>();
+            rCol.size = new Vector3(.15f, .042f, .15f);
+            if (ragVisual)
+            {
+                ragVisual.SetParent(ragRoot, false);
+                ragVisual.localPosition = Vector3.zero;
+            }
+            else
+            {
+                var rb = Box(ragRoot, "Fallback rag", Vector3.zero, new Vector3(.14f, .022f, .14f), Amber);
+                rb.GetComponent<Collider>().enabled = false;
+                rb.GetComponent<Renderer>().sharedMaterial = OverhaulPartLibrary.MicrofiberClothMat;
+            }
+            ragGrab = Pickable(ragRoot, rCol, g => PartPlacementHelper.ReleaseExtractedPart(shift, g, ragRest));
+            ragGrab.AllowRayGrab = true;
+            ragGrab.MaxRayGrabDistance = 1.85f;
+        }
+
+        WorkshopGrab CreateValveCoverGrab(string title, Transform home, bool oily, System.Action<WorkshopGrab> onRelease)
+        {
+            var coverSource = car.Part("ValveCover");
+            var root = Own(car.Frame, title, Vector3.zero);
+            root.SetPositionAndRotation(coverSource.position, car.Frame.rotation);
+            var col = root.gameObject.AddComponent<BoxCollider>();
+            col.size = new Vector3(.38f, .12f, .52f);
+            var copy = car.CopyVisual("ValveCover", root);
+            if (copy)
+            {
+                Vector3 localCenter = root.InverseTransformPoint(copy.bounds.center);
+                copy.transform.localPosition -= localCenter;
+                if (oily)
+                {
+                    var mpb = new MaterialPropertyBlock();
+                    mpb.SetColor("_BaseColor", new Color(.52f, .44f, .36f, 1f));
+                    copy.SetPropertyBlock(mpb);
+                }
+            }
+            var grab = Pickable(root, col, onRelease);
+            grab.Dock(home, Vector3.zero, Quaternion.identity);
+            return grab;
+        }
+
+        float CartSurfaceY()
+        {
+            var counter = shift.Cart.Find("Counter");
+            if (!counter) return .86f;
+            var box = counter.GetComponent<BoxCollider>();
+            return box ? shift.Cart.InverseTransformPoint(new Vector3(counter.position.x, box.bounds.max.y, counter.position.z)).y : .86f;
+        }
+
+        void AddCartSlotMarker(Transform cart, Vector3 localPos, float w, float d, string caption)
+        {
+            var frame = Own(cart, "Slot " + caption, localPos);
+            var pad = Box(frame, "Pad", Vector3.zero, new Vector3(w, .003f, d), Recess);
+            pad.GetComponent<Collider>().enabled = false;
+            pad.GetComponent<Renderer>().sharedMaterial = WorkshopToolModels.MatteRubber;
+            var lbl = Text(frame, caption, new Vector3(0, .004f, -d * .5f - .018f), .013f);
+            lbl.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            lbl.color = Alloy;
+            WorkshopLocale.Apply(lbl);
+        }
+
+        bool AllTrimBolts(int depth)
+        {
+            for (int i = 0; i < trimBolts.Length; i++)
+                if (trimBolts[i] == null || trimBolts[i].Steps != depth) return false;
+            return true;
+        }
+
+        bool AllValveBolts(int depth)
+        {
+            for (int i = 0; i < valveBolts.Length; i++)
+                if (valveBolts[i] == null || valveBolts[i].Steps != depth) return false;
+            return true;
+        }
+
+        // =========================================================================
+        // Interactions: Ignition, HVAC, Underdash Trim & Blower, Battery, Valve Cover
+        // =========================================================================
+        void CycleIgnitionKey()
+        {
+            bool repairsDone = resistorRepaired && batterySecured && coverSecured;
+            if (keyPos == KeyPos.Off)
+            {
+                keyPos = KeyPos.AccOn;
+                WorkshopAtmosphere.PlayUiClick();
+            }
+            else if (keyPos == KeyPos.AccOn)
+            {
+                if (repairsDone)
+                {
+                    keyPos = KeyPos.Start;
+                    WorkshopAtmosphere.PlayEngineStartHealthy();
+                }
+                else
+                {
+                    WorkshopAtmosphere.PlayRatchetClick();
+                    shift.Inform(WorkshopLocale.Tr(
+                        "Weak battery & oil fault active — disassemble passenger trim, swap battery & valve cover gasket first.",
+                        "电瓶亏电且油压灯告警：请先拆下副驾护板换调速模块，并在引擎舱更换蓄电池与气门室盖垫。"));
+                    keyPos = KeyPos.AccOn;
+                }
+            }
+            else
+            {
+                keyPos = KeyPos.Off;
+                WorkshopAtmosphere.PlayUiClick();
+            }
+            speedHoldTimer = 0f;
+            Click(keyPivot);
+            Refresh();
+        }
+
+        void CycleFanSpeed()
+        {
+            fanSpeed = fanSpeed >= 3 ? 1 : fanSpeed + 1;
+            speedHoldTimer = 0f;
+            WorkshopAtmosphere.PlayRatchetClick();
+            Click(hvacDialPivot);
+            Refresh();
+        }
+
+        void OnTrimBoltChanged()
+        {
+            CheckResistorComplete();
+            Refresh();
+        }
+
+        void ReleaseTrimCover(WorkshopGrab grab)
+        {
+            if (!trimRemoved)
+            {
+                if (Distance(grab.transform, trimCoverSeat) > .11f)
+                {
+                    trimRemoved = true;
+                    trimRefitted = false;
+                    WorkshopAtmosphere.PlayHoodClunk();
+                    PartPlacementHelper.ReleaseExtractedPart(shift, grab, trimCartSlot, Quaternion.Euler(90f, 0f, 0f));
+                }
+                else grab.Dock(trimCoverSeat, Vector3.zero, Quaternion.identity);
+            }
+            else
+            {
+                // Ready to refit once new resistor is seated & harness plugged back in!
+                if (newResistorInstalled && blowerPlugged && Distance(grab.transform, trimCoverSeat) <= .24f)
+                {
+                    trimRefitted = true;
+                    grab.Dock(trimCoverSeat, Vector3.zero, Quaternion.identity);
+                    WorkshopAtmosphere.PlayHoodClunk();
+                    Click(trimCoverSeat);
+                }
+                else
+                {
+                    trimRefitted = false;
+                    PartPlacementHelper.ReleaseExtractedPart(shift, grab, trimCartSlot, Quaternion.Euler(90f, 0f, 0f));
+                }
+            }
+            CheckResistorComplete();
+            Refresh();
+        }
+
+        void ToggleBlowerPlug()
+        {
+            if (!trimRemoved)
+            {
+                Fail("trim-cover", WorkshopLocale.Tr("Unscrew & remove the lower glovebox trim panel first.", "请先用棘轮拆下副驾手套箱下护板。"));
+                return;
+            }
+            if (oldResistorExtracted && !newResistorInstalled)
+            {
+                Fail("plug", WorkshopLocale.Tr("Insert the new blower resistor module before plugging in.", "请先装入新鼓风机模块再插回线束。"));
+                return;
+            }
+            blowerPlugged = !blowerPlugged;
+            WorkshopAtmosphere.PlayUiClick();
+            Click(blowerPlugBtn.transform);
+            CheckResistorComplete();
+            Refresh();
+        }
+
+        void ReleaseOldResistor(WorkshopGrab grab)
+        {
+            // Once pulled > 13cm out of the duct, the cavity is immediately freed and NEVER snaps back into the car!
+            if (!oldResistorExtracted && Distance(grab.transform, resistorSeat) <= .13f)
+            {
+                grab.Dock(resistorSeat, Vector3.zero, Quaternion.identity);
+                Refresh();
+                return;
+            }
+            oldResistorExtracted = true;
+            PartPlacementHelper.ReleaseExtractedPart(shift, grab, resistorUsedSlot);
+            Refresh();
+        }
+
+        void ReleaseNewResistor(WorkshopGrab grab)
+        {
+            PartPlacementHelper.ReleaseInstallablePart(
+                shift, grab, resistorSeat, .21f, resistorNewSlot, Quaternion.identity,
+                canInstall: () => trimRemoved && oldResistorExtracted,
+                onInstalled: () =>
+                {
+                    newResistorInstalled = true;
+                    WorkshopAtmosphere.PlayRatchetClick();
+                },
+                onBlocked: () => Fail("resistor-slot", WorkshopLocale.Tr("Pull out the burnt resistor first.", "请先拔出烧蚀的旧调速模块。")));
+            CheckResistorComplete();
+            Refresh();
+        }
+
+        void CheckResistorComplete()
+        {
+            if (!resistorRepaired && newResistorInstalled && blowerPlugged && trimRefitted && AllTrimBolts(2))
+            {
+                resistorRepaired = true;
+                WorkshopAtmosphere.CelebrateStep(trimCoverSeat.position);
+            }
+        }
+
+        void OnBatteryBoltChanged()
+        {
+            bool clamped = clampBolt.Steps == 2;
+            bool retained = retainerBolt.Steps == 2;
+            car.Visible("BatteryClamps", clamped);
+            car.Visible("BatteryClampsLoose", !clamped);
+            if (car.HasPart("BatteryRetainer")) car.Visible("BatteryRetainer", retained);
+            if (!batterySecured && batterySwapped && clamped && retained)
+            {
+                batterySecured = true;
+                WorkshopAtmosphere.CelebrateStep(batterySeat.position);
+            }
+            Refresh();
+        }
+
+        void ReleaseOldBattery(WorkshopGrab grab)
+        {
+            if (!oldBatteryExtracted && Distance(grab.transform, batterySeat) <= .15f)
+            {
+                grab.Dock(batterySeat, Vector3.zero, Quaternion.identity);
+                Refresh();
+                return;
+            }
+            oldBatteryExtracted = true;
+            PartPlacementHelper.ReleaseExtractedPart(shift, grab, batteryUsedSlot);
+            Refresh();
+        }
+
+        void ReleaseNewBattery(WorkshopGrab grab)
+        {
+            PartPlacementHelper.ReleaseInstallablePart(
+                shift, grab, batterySeat, .26f, batteryNewSlot, Quaternion.identity,
+                canInstall: () => bodyAccess.HoodOpen && oldBatteryExtracted,
+                onInstalled: () =>
+                {
+                    batterySwapped = true;
+                    WorkshopAtmosphere.PlayHoodClunk();
+                });
+            Refresh();
+        }
+
+        void OnValveBoltChanged()
+        {
+            if (!coverSecured && coverSwapped && AllValveBolts(2))
+            {
+                coverSecured = true;
+                WorkshopAtmosphere.CelebrateStep(coverSeat.position);
+            }
+            Refresh();
+        }
+
+        void ReleaseOldCover(WorkshopGrab grab)
+        {
+            if (!oldCoverExtracted && Distance(grab.transform, coverSeat) <= .16f)
+            {
+                grab.Dock(coverSeat, Vector3.zero, Quaternion.identity);
+                Refresh();
+                return;
+            }
+            oldCoverExtracted = true;
+            PartPlacementHelper.ReleaseExtractedPart(shift, grab, coverUsedSlot);
+            Refresh();
+        }
+
+        void ReleaseGasket(WorkshopGrab grab)
+        {
+            bool fitted = PartPlacementHelper.ReleaseInstallablePart(
+                shift, grab, gasketSeat, .26f, gasketSlot, Quaternion.identity,
+                canInstall: () => bodyAccess.HoodOpen && oldCoverExtracted && surfaceWiped,
+                onInstalled: () =>
+                {
+                    gasketFitted = true;
+                    grab.transform.localScale = Vector3.one;
+                    WorkshopAtmosphere.CelebrateStep(gasketSeat.position);
+                },
+                onBlocked: () =>
+                {
+                    if (!surfaceWiped)
+                        Fail("wipe", WorkshopLocale.Tr("Wipe the dark oil sludge off the camshaft head rim first.", "请先用擦油布擦净缸盖边缘机油油泥再铺密封垫。"));
+                });
+            if (!fitted && !gasketFitted) grab.transform.localScale = Vector3.one * .52f;
+            Refresh();
+        }
+
+        void ReleaseNewCover(WorkshopGrab grab)
+        {
+            PartPlacementHelper.ReleaseInstallablePart(
+                shift, grab, coverSeat, .26f, coverNewSlot, Quaternion.identity,
+                canInstall: () => bodyAccess.HoodOpen && oldCoverExtracted && gasketFitted,
+                onInstalled: () =>
+                {
+                    coverSwapped = true;
+                    WorkshopAtmosphere.PlayHoodClunk();
+                },
+                onBlocked: () =>
+                {
+                    if (!gasketFitted)
+                        Fail("gasket", WorkshopLocale.Tr("Lay the new rubber gasket onto the head rim first.", "请先铺上新的橡胶密封垫再装气门室盖。"));
+                });
+            Refresh();
+        }
+
+        void Update()
+        {
+            if (!car || !shift) return;
+            if (shift.Paused)
+            {
+                if (cabinBlowerAudio) cabinBlowerAudio.volume = 0f;
+                if (engineIdleAudio) engineIdleAudio.volume = 0f;
+                return;
+            }
+            if (shift.PanelOpen) return;
+
+            if (trackingEpoch != shift.Player.TrackingEpoch)
+            {
+                trackingEpoch = shift.Player.TrackingEpoch;
+                ragTouching = false;
+                SocketFastener.Disengage(ref engagedBolt, pawl);
+            }
+
+            // Unified ratchet sampling across under-dash trim screws AND engine-bay bolts!
+            if (shift.Player.RatchetHeld && shift.Player.RatchetTip)
+                SocketFastener.SamplePose(shift, allFasteners, ref engagedBolt, pawl, boltAudio, null,
+                    shift.Player.RatchetTip, shift.Player.Loosen);
+            else
+                SocketFastener.Disengage(ref engagedBolt, pawl);
+
+            if (bodyAccess.HoodOpen && !IsSeated)
+                SampleOilWipe();
+            else
+                ragTouching = false;
+
+            // Update translucent fit ghosts whenever corresponding parts are held!
+            resistorGhost?.Refresh(trimRemoved && oldResistorExtracted && !newResistorInstalled && newResistor && newResistor.Held,
+                newResistor ? newResistor.transform.position : Vector3.zero, .21f);
+            trimCoverGhost?.Refresh(trimRemoved && !trimRefitted && newResistorInstalled && blowerPlugged && trimCoverGrab && trimCoverGrab.Held,
+                trimCoverGrab ? trimCoverGrab.transform.position : Vector3.zero, .24f);
+            batteryGhost?.Refresh(oldBatteryExtracted && !batterySwapped && newBattery && newBattery.Held,
+                newBattery ? newBattery.transform.position : Vector3.zero, .26f);
+            gasketGhost?.Refresh(oldCoverExtracted && surfaceWiped && !gasketFitted && gasketGrab && gasketGrab.Held,
+                gasketGrab ? gasketGrab.transform.position : Vector3.zero, .26f);
+            coverGhost?.Refresh(oldCoverExtracted && gasketFitted && !coverSwapped && newCover && newCover.Held,
+                newCover ? newCover.transform.position : Vector3.zero, .26f);
+
+            // Live blower & engine audio + cabin fault discovery / final verification
+            bool blowerRunning = keyPos != KeyPos.Off && (resistorRepaired || fanSpeed != 2);
+            float targetBlowerVol = blowerRunning ? (.16f + fanSpeed * .12f) : 0f;
+            if (cabinBlowerAudio)
+            {
+                cabinBlowerAudio.volume = Mathf.MoveTowards(cabinBlowerAudio.volume, targetBlowerVol, Time.deltaTime * 4f);
+                cabinBlowerAudio.pitch = .68f + fanSpeed * .22f;
+            }
+            if (engineIdleAudio)
+                engineIdleAudio.volume = Mathf.MoveTowards(engineIdleAudio.volume, keyPos == KeyPos.Start ? .26f : 0f, Time.deltaTime * 3f);
+
+            if (bodyAccess.SeatedDriver && keyPos != KeyPos.Off)
+            {
+                speedHoldTimer += Time.deltaTime;
+                if (!inspectedFaultInCabin && !resistorRepaired && fanSpeed == 2 && speedHoldTimer >= .45f)
+                {
+                    inspectedFaultInCabin = true;
+                    WorkshopAtmosphere.CelebrateStep(hvacDialPivot.position);
+                    Refresh();
+                }
+                if (resistorRepaired && batterySecured && coverSecured && keyPos == KeyPos.Start && speedHoldTimer >= .40f)
+                {
+                    int prevMask = testedFinalSpeedsMask;
+                    testedFinalSpeedsMask |= 1 << (fanSpeed - 1);
+                    if (testedFinalSpeedsMask != prevMask)
+                    {
+                        if (testedFinalSpeedsMask == 7 && !finalVerified)
+                        {
+                            finalVerified = true;
+                            WorkshopAtmosphere.CelebrateStep(dashStatusText.transform.position);
+                        }
+                        Refresh();
+                    }
+                }
+            }
+        }
+
+        void SampleOilWipe()
+        {
+            if (surfaceWiped || !oldCoverExtracted || !ragGrab || !ragGrab.Held)
+            {
+                ragTouching = false;
+                return;
+            }
+            Vector3 p = car.Frame.InverseTransformPoint(ragGrab.transform.position);
+            bool onRim = Mathf.Abs(p.x) < .30f && Mathf.Abs(p.y - .77f) < .12f && Mathf.Abs(p.z - 1.415f) < .36f;
+            if (onRim && ragTouching)
+            {
+                float d = Vector3.Distance(p, lastRagPos);
+                if (d < .07f)
+                {
+                    wipeProgress += d * (shift.Run.HasUpgrade(ToolUpgrade.ProKit) ? 1.8f : 1.15f);
+                    float remain = Mathf.Clamp01(1f - wipeProgress / .20f);
+                    if (oilResidueGroup) oilResidueGroup.transform.localScale = new Vector3(1f, remain, 1f);
+                    if (wipeProgress >= .20f)
+                    {
+                        surfaceWiped = true;
+                        if (oilResidueGroup) oilResidueGroup.SetActive(false);
+                        WorkshopAtmosphere.CelebrateStep(coverSeat.position);
+                        Click(ragGrab.transform);
+                        Refresh();
+                    }
+                }
+            }
+            ragTouching = onRim;
+            lastRagPos = p;
+        }
+
+        void Refresh()
+        {
+            if (!car) return;
+
+            if (keyPivot)
+            {
+                float kAngle = keyPos == KeyPos.Off ? 0f : keyPos == KeyPos.AccOn ? 42f : 84f;
+                keyPivot.localRotation = Quaternion.Euler(0f, 0f, -kAngle);
+            }
+            if (hvacDialPivot)
+                hvacDialPivot.localRotation = Quaternion.Euler(0f, 0f, 45f - (fanSpeed - 1) * 45f);
+
+            if (blowerPlugBtn)
+            {
+                blowerPlugBtn.SetActive(trimRemoved);
+                blowerPlugBtn.transform.localPosition = new Vector3(.028f, -.010f, blowerPlugged ? .034f : -.004f);
+            }
+
+            // Embedded telltale lenses inside the real binnacle (completely dark & stock when OFF!)
+            bool keyOn = keyPos != KeyPos.Off;
+            if (lampBattery)
+                lampBattery.sharedMaterial = !keyOn ? OverhaulPartLibrary.DashOffMat
+                    : batterySecured ? OverhaulPartLibrary.DashGreenGlow : OverhaulPartLibrary.DashRedGlow;
+            if (lampOil)
+                lampOil.sharedMaterial = !keyOn ? OverhaulPartLibrary.DashOffMat
+                    : coverSecured ? OverhaulPartLibrary.DashGreenGlow : OverhaulPartLibrary.DashRedGlow;
+            if (lampHvac)
+                lampHvac.sharedMaterial = !keyOn ? OverhaulPartLibrary.DashOffMat
+                    : (resistorRepaired ? OverhaulPartLibrary.DashGreenGlow
+                        : (fanSpeed == 2 ? OverhaulPartLibrary.DashRedGlow : OverhaulPartLibrary.DashAmberGlow));
+
+            if (dashStatusText)
+            {
+                string st = !keyOn ? ""
+                    : finalVerified ? WorkshopLocale.Tr("ALL SYSTEMS OK", "全车自检通过")
+                    : keyPos == KeyPos.Start ? WorkshopLocale.Tr("IDLE OK · TEST HVAC", "怠速正常 · 复测空调")
+                    : (resistorRepaired && batterySecured && coverSecured
+                        ? WorkshopLocale.Tr("READY TO CRANK", "检修完毕 · 可点火")
+                        : WorkshopLocale.Tr("CHECK FAULTS", "故障灯亮起"));
+                SetLocalizedText(dashStatusText, st);
+                dashStatusText.color = finalVerified ? Green : Amber;
+            }
+
+            if (hvacReadout)
+            {
+                string h = !keyOn ? "OFF"
+                    : (!resistorRepaired && fanSpeed == 2) ? WorkshopLocale.Tr("2 · NO AIR", "2 档·断风")
+                    : WorkshopLocale.Tr("FAN " + fanSpeed, fanSpeed + " 档");
+                SetLocalizedText(hvacReadout, h);
+                hvacReadout.color = (!resistorRepaired && keyOn && fanSpeed == 2) ? Red : (finalVerified ? Green : Alloy);
+            }
+
+            // Auto-direction ratchet hints + bolt finish state
+            for (int i = 0; i < trimBolts.Length; i++)
+            {
+                if (trimBolts[i] == null) continue;
+                trimBolts[i].SuggestedLoosen = !trimRemoved;
+                trimBolts[i].Head.GetComponent<Renderer>().sharedMaterial = trimBolts[i].Steps == 2 ? WorkshopToolModels.ChromeSteel : WorkshopToolModels.MachinedBrass;
+            }
+            if (retainerBolt != null)
+            {
+                retainerBolt.SuggestedLoosen = !oldBatteryExtracted;
+                retainerBolt.Head.GetComponent<Renderer>().sharedMaterial = retainerBolt.Steps == 2 ? WorkshopToolModels.ChromeSteel : WorkshopToolModels.MachinedBrass;
+            }
+            if (clampBolt != null)
+            {
+                clampBolt.SuggestedLoosen = !oldBatteryExtracted;
+                clampBolt.Head.GetComponent<Renderer>().sharedMaterial = clampBolt.Steps == 2 ? WorkshopToolModels.ChromeSteel : WorkshopToolModels.MachinedBrass;
+            }
+            for (int i = 0; i < valveBolts.Length; i++)
+            {
+                if (valveBolts[i] == null) continue;
+                valveBolts[i].SuggestedLoosen = !oldCoverExtracted;
+                valveBolts[i].Head.GetComponent<Renderer>().sharedMaterial = valveBolts[i].Steps == 2 ? WorkshopToolModels.ChromeSteel : WorkshopToolModels.MachinedBrass;
+            }
+
+            shift.SetVerified(finalVerified);
+            string goal = NextGoalSummary();
+            string hint = WorkshopLocale.Tr(
+                "Point ray at seats to sit, pull thumbstick back to step out. Unscrew trim panels & parts freely — removed parts stay wherever you set them down!",
+                "射线指座垫即可入座，向后拉摇杆即可下车；先拆护板螺丝才会露出隐藏故障件，拆下的旧件随手放座椅/地面都不会弹回。");
+            shift.SetInstruction(goal, hint, BuildEvidence());
+        }
+
+        string BuildEvidence()
+        {
+            var list = new List<string>();
+            if (inspectedFaultInCabin) list.Add(WorkshopLocale.Tr("Cabin check: speed 2 dead, battery & oil warnings", "座舱自检：2 档断风、电瓶与油压告警"));
+            if (resistorRepaired) list.Add(WorkshopLocale.Tr("Under-dash trim opened & blower module replaced", "卸下副驾护板更换鼓风机模块"));
+            if (batterySecured) list.Add(WorkshopLocale.Tr("Battery & hold-down serviced", "蓄电池与压条卡箍已换新"));
+            if (coverSecured) list.Add(WorkshopLocale.Tr("Camshaft head wiped, gasket & valve cover torqued", "凸轮轴缸盖擦净换垫紧固"));
+            if (finalVerified) list.Add(WorkshopLocale.Tr("Engine started · 1/2/3 HVAC verified", "点火怠速正常 · 空调三档通过"));
+            return list.Count == 0 ? WorkshopLocale.Tr("Cabin inspection pending.", "待射线入座通电自检。") : string.Join(" · ", list);
         }
 
         protected override void OnDisable()
         {
-            WorkshopLocale.Changed-=RefreshReadoutLanguage;
-            if (blower) blower.Stop();
-            if (testBlower) testBlower.Stop();
-            if (motorSound) Destroy(motorSound);
-            if (bladeMesh) Destroy(bladeMesh);
-            if (guardMesh) Destroy(guardMesh);
-            if (vehicleMaterials != null)
-                for (int i = 0; i < vehicleMaterials.Count; i++) if (vehicleMaterials[i]) Destroy(vehicleMaterials[i]);
+            WorkshopLocale.Changed -= Refresh;
+            if (bodyAccess) bodyAccess.Changed -= Refresh;
+            if (shift && shift.Player && IsSeated) shift.Player.ClearSeatImmediate();
+            foreach (var p in parkedLiftParts) if (p) p.SetActive(true);
+            parkedLiftParts.Clear();
+            RestoreLegacyLiftMasts();
+            if (cabinBlowerAudio) cabinBlowerAudio.Stop();
+            if (engineIdleAudio) engineIdleAudio.Stop();
+            if (blowerClip) Destroy(blowerClip);
+            if (idleClip) Destroy(idleClip);
+            if (boltHexMesh) Destroy(boltHexMesh);
             base.OnDisable();
         }
     }

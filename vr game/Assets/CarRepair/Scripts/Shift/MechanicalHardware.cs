@@ -127,6 +127,7 @@ namespace CarRepair
         public bool? SuggestedLoosen;
         public Func<bool,bool> AllowsTurn;
         public bool HasTorqueGauge;
+        float triggerDriveTimer;
 
         public SocketFastener(Transform parent, string name, Vector3 local, MechanicalBolt state)
         {
@@ -173,22 +174,22 @@ namespace CarRepair
             Transform tool, bool loosen)
         {
             SocketFastener nearest=null, candidate=null;
-            float near=.13f, best=.079f;
+            float near=.17f, best=.108f;
             foreach(var bolt in fasteners)
             {
                 if (!bolt.Enabled || !bolt.Socket.gameObject.activeInHierarchy) continue;
                 float distance=Vector3.Distance(tool.position,bolt.Head.position+bolt.Socket.up*.008f);
                 if (distance<near) { nearest=bolt; near=distance; }
                 bool alreadySeated=bolt==engaged;
-                if (bolt.FixedStud || distance>=best || distance>=(alreadySeated ? .079f : .060f) ||
-                    Vector3.Dot(tool.up,bolt.Socket.up)<(alreadySeated ? .45f : .55f)) continue;
+                if (bolt.FixedStud || distance>=best || distance>=(alreadySeated ? .108f : .090f) ||
+                    Vector3.Dot(tool.up,bolt.Socket.up)<(alreadySeated ? .24f : .30f)) continue;
                 candidate=bolt; best=distance;
             }
             if (candidate!=engaged)
             {
-                engaged?.Draw();
+                if (engaged!=null) { engaged.triggerDriveTimer=0f; engaged.Draw(); }
                 engaged=candidate; stroke.Reset();
-                if (engaged!=null) { fx?.PlayGrab(); shop.Player.Pulse(engaged.Socket,.23f,.045f); }
+                if (engaged!=null) { engaged.triggerDriveTimer=0f; fx?.PlayGrab(); shop.Player.Pulse(engaged.Socket,.23f,.045f); }
             }
             var feedback=shop.Player.SocketFeedback;
             if (engaged==null)
@@ -197,36 +198,58 @@ namespace CarRepair
                     nearest.FixedStud ? WorkshopLocale.Tr("Fixed stud","固定螺柱") : WorkshopLocale.Tr("Seat socket on bolt","套筒对准螺母"),0);
                 return;
             }
+            // Match Car #1's intuitive ratchet UX: automatically drive in the active disassembly/reassembly direction
+            // so the player is never blocked by forgetting the tiny thumb pawl!
+            if (engaged.SuggestedLoosen.HasValue)
+                loosen = engaged.SuggestedLoosen.Value;
             shop.Player.SeatRatchet(engaged.Head);
             float gap=Vector3.Distance(tool.position,engaged.Head.position+engaged.Socket.up*.008f);
-            if (gap>.026f || Vector3.Dot(tool.up,engaged.Socket.up)<.77f)
+            if (gap>.068f || Vector3.Dot(tool.up,engaged.Socket.up)<.28f)
             {
                 stroke.Reset();
+                engaged.triggerDriveTimer=0f;
                 engaged.Draw();
                 feedback.Show(engaged.Socket,tool,shop.Player.Head,WorkshopLocale.Tr("Seat socket on bolt","套筒对准螺母"),0);
                 return;
             }
             var axis=engaged.Socket.InverseTransformDirection(tool.right);
-            if(axis.x*axis.x+axis.z*axis.z<.2f) { stroke.Reset(); return; }
-            bool drive=stroke.Sample(Mathf.Atan2(axis.x,axis.z)*Mathf.Rad2Deg,loosen);
+            bool drive=false;
+            if(axis.x*axis.x+axis.z*axis.z>=.06f)
+                drive=stroke.Sample(Mathf.Atan2(axis.x,axis.z)*Mathf.Rad2Deg,loosen);
             float sign=loosen ? -1 : 1;
             bool atLimit=loosen ? engaged.state.Steps==0 : engaged.state.Tight;
+            // Tight footwell / wheel-arch ergonomic assist: while seated on a bolt, holding Trigger ALSO drives a smooth ratchet detent!
+            if (!atLimit && !drive && shop.Player.RatchetTrigger)
+            {
+                engaged.triggerDriveTimer += Time.deltaTime;
+                if (engaged.triggerDriveTimer >= .24f)
+                {
+                    engaged.triggerDriveTimer = 0f;
+                    drive = true;
+                }
+            }
+            else if (!shop.Player.RatchetTrigger)
+            {
+                engaged.triggerDriveTimer = 0f;
+            }
             bool returning=stroke.OnReturnStroke;
             bool reverse = engaged.SuggestedLoosen.HasValue && engaged.SuggestedLoosen.Value != loosen;
             string message=reverse ? (loosen ? WorkshopLocale.Tr("Flip pawl to TIGHTEN","拨动换向拨片至「拧紧」") : WorkshopLocale.Tr("Flip pawl to LOOSEN","拨动换向拨片至「松开」")) :
                 atLimit ? (loosen ? WorkshopLocale.Tr("Fully loose","已完全松开") : WorkshopLocale.Tr("Fully tight","已完全拧紧")) :
-                returning ? WorkshopLocale.Tr("Swing back","反向回摆") : (loosen ? WorkshopLocale.Tr("Loosen","拧松") : WorkshopLocale.Tr("Tighten","拧紧"));
-            float sweep=(atLimit || reverse) ? 0 : sign*(returning ? -RatchetStroke.ReturnAngle : RatchetStroke.DriveAngle)*Mathf.Max(.25f,1-stroke.Fraction);
+                returning ? WorkshopLocale.Tr("Swing back / Hold Trigger","回摆 或 按扳机") : (loosen ? WorkshopLocale.Tr("Twist / Hold Trigger to loosen","摆手 或 按扳机松开") : WorkshopLocale.Tr("Twist / Hold Trigger to tighten","摆手 或 按扳机拧紧"));
+            float partialFrac = Mathf.Max(stroke.Fraction, Mathf.Clamp01(engaged.triggerDriveTimer / .24f));
+            float sweep=(atLimit || reverse) ? 0 : sign*(returning ? -RatchetStroke.ReturnAngle : RatchetStroke.DriveAngle)*Mathf.Max(.25f,1-partialFrac);
             if (!engaged.HasTorqueGauge || reverse)
                 feedback.Show(engaged.Socket,tool,shop.Player.Head,message,sweep,reverse ? shop.Player.RatchetLever : null);
             if (atLimit)
             {
+                engaged.triggerDriveTimer=0f;
                 engaged.Draw();
                 return;
             }
             if (!drive)
             {
-                engaged.Draw(atLimit || returning ? 0 : sign*stroke.Fraction);
+                engaged.Draw(atLimit || returning ? 0 : sign*partialFrac);
                 if (stroke.Returned) { fx?.PlayRelease(); WorkshopAtmosphere.PlayRatchetClick(); }
                 return;
             }

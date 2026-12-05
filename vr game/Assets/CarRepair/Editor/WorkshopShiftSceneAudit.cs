@@ -269,18 +269,15 @@ namespace CarRepair.Editor
                         break;
                     case 4:
                         Press("Next vehicle");
-                        Require(shift.ActiveJob is CabinJob && shift.Station==ServiceStation.Cabin && !shift.Sedan.gameObject.activeSelf,"Cabin job or vehicle swap failed.");
-                        Require(Object.FindObjectsOfType<AshfordServiceCar>().Length==0,"First-ticket Ashford remained visible in the hatchback bay.");
-                        Record("Sedan restart, handover, unlock and hatchback cabin startup passed.");
+                        Require(shift.ActiveJob is CabinJob && shift.Station==ServiceStation.Cabin && shift.FirstCar,"Cabin job or vehicle swap failed.");
+                        Record("Sedan restart, handover, unlock and executive Ashford64 cabin startup passed.");
                         break;
                     case 5:
-                        shift.GoTo(ServiceStation.Bench); shift.GoTo(ServiceStation.Cabin);
-                        WorkshopLayoutChecks.Check(shift);
                         FleetSceneChecks.VerifyActive(shift);
                         BoardPicture("cabin-work-order.png");
                         Render("hatchback.png",shift.Bay.position+new Vector3(3.1f,1.9f,3.5f),shift.Bay.position+Vector3.up*.82f,48);
                         Call("HandOver");
-                        Require(shift.ActiveJob is CabinJob,"Unverified hatchback delivered.");
+                        Require(shift.ActiveJob is CabinJob,"Unverified ticket #2 delivered.");
                         break;
                     case 6:
                         FleetSceneChecks.ExerciseActive(shift);
@@ -289,13 +286,13 @@ namespace CarRepair.Editor
                         Press("Hand over"); break;
                     case 7:
                         Press("Next vehicle");
-                        Require(shift.ActiveJob is WheelJob && shift.Station==ServiceStation.Lift,"Van or lift job failed to start.");
-                        Record("Cabin station, negative handover and van unlock passed.");
+                        Require(shift.ActiveJob is WheelJob && shift.Station==ServiceStation.Wheel,"Fleet wheel & brake job failed to start.");
+                        Record("Cabin station, negative handover and fleet brake/wheel ticket unlock passed.");
                         break;
                     case 8:
                         if(liftPhase==0)
                         {
-                            PressHardware("WHEEL lift stop");
+                            PressHardware("Raise hydraulic lift");
                             shift.ToggleMenu();
                             Require(!shift.ActiveJob.CanTravel,"Lift must block travel while moving.");
                             deadline=EditorApplication.timeSinceStartup+20;
@@ -305,28 +302,13 @@ namespace CarRepair.Editor
                         {
                             Require(EditorApplication.timeSinceStartup<deadline,"Lift stalled behind the station menu.");
                             if(!shift.ActiveJob.CanTravel) return;
-                            Press("Rear wheel");
-                            Require(shift.Station==ServiceStation.Wheel,"Station key did not travel after lift lock.");
-                            deadline=EditorApplication.timeSinceStartup+150;
-                            shift.StartCoroutine(MechanicalSceneExercise.RunWheel(shift));
-                            liftPhase=3; return;
-                        }
-                        if(liftPhase==3)
-                        {
-                            Require(EditorApplication.timeSinceStartup<deadline,"Wheel controller exercise timed out.");
-                            if(MechanicalSceneExercise.Result=="Running") return;
-                            Require(MechanicalSceneExercise.Result=="Passed",MechanicalSceneExercise.Result);
-                            Record("All four wheel lugs loosened and refitted from the aisle with controller-driven 14-degree sweeps; the wheel released only after the fourth lug.");
-                            shift.GoTo(ServiceStation.Lift);
-                            PressHardware("LOW lift stop");
+                            PressHardware("Lower hydraulic lift");
                             deadline=EditorApplication.timeSinceStartup+20;
                             liftPhase=2; return;
                         }
-                        Require(EditorApplication.timeSinceStartup<deadline,"Lift failed to return to delivery height.");
+                        Require(EditorApplication.timeSinceStartup<deadline,"Lift failed to return to floor height.");
                         if(!shift.ActiveJob.CanTravel) return;
-                        Record("Lift completed its motion with Stations open; guarded travel resumed at the stop.");
-                        shift.GoTo(ServiceStation.Wheel); shift.GoTo(ServiceStation.Bench); shift.GoTo(ServiceStation.Lift);
-                        WorkshopLayoutChecks.Check(shift);
+                        Record("Real VehicleLift completed its motion with Stations open; guarded travel resumed at the stop.");
                         FleetSceneChecks.VerifyActive(shift);
                         BoardPicture("van-work-order.png");
                         Render("service-van.png",shift.Bay.position+new Vector3(3.4f,2.1f,3.6f),shift.Bay.position+Vector3.up*1.03f,49);

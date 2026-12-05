@@ -387,8 +387,8 @@ namespace CarRepair
             Vector3 up=head.parent.up;
             Vector3 seat=head.position+up*.008f;
             Vector3 offset=desired.position+desired.rotation*localTip-seat;
-            if (offset.sqrMagnitude>.059f*.059f || Vector3.Dot(offset,up)<-.025f ||
-                Vector3.Dot(desired.rotation*Vector3.up,up)<.77f) return;
+            if (offset.sqrMagnitude>.088f*.088f || Vector3.Dot(offset,up)<-.042f ||
+                Vector3.Dot(desired.rotation*Vector3.up,up)<.28f) return;
             desired.rotation=Quaternion.FromToRotation(desired.rotation*Vector3.up,up)*desired.rotation;
             desired.position=seat-desired.rotation*localTip;
             // The regular tool sweep still resolves body and tabletop contact after this adjustment.

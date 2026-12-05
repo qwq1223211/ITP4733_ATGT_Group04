@@ -211,17 +211,23 @@ namespace CarRepair
             goalText.color=ready ? WorkshopMenuStyle.SuccessGreen : Paper;
             string summary=shift.ActiveJob is FirstSedanJob first
                 ? first.NextGoalSummary()
-                : ready
-                    ? WorkshopLocale.Tr("✓ ALL DONE — Press HAND OVER below","✓ 全部完成 — 点击下方「交车」结账")
-                    : WorkshopMenuText.Display(shift.Objective);
+                : shift.ActiveJob is CabinJob cabin
+                    ? cabin.NextGoalSummary()
+                    : shift.ActiveJob is WheelJob wheel
+                        ? wheel.NextGoalSummary()
+                        : ready
+                            ? WorkshopLocale.Tr("✓ ALL DONE — Press HAND OVER below","✓ 全部完成 — 点击下方「交车」结账")
+                            : WorkshopMenuText.Display(shift.Objective);
             if(goalText.text!=summary) goalText.text=summary;
         }
 
         public void Park(Vector3 floor,Vector3 forward)
         {
             var head=shift.Player.Head;
+            // Mount cleanly above the back-left corner of the rolling cart (y = 1.24m, +38cm above tabletop)
+            // so the goal card & dock buttons NEVER clip or block Car #1's wiper tray or any cart stock slot!
             Vector3 world=shift.Station==ServiceStation.Desk ? floor+forward*.59f+Vector3.up*1.06f :
-                shift.Cart.TransformPoint(new Vector3(.22f,1.005f,.46f));
+                shift.Cart.TransformPoint(new Vector3(-.30f,1.24f,.56f));
             var eye=head ? new Vector3(floor.x,Mathf.Clamp(head.position.y,1.05f,1.85f),floor.z) : floor+Vector3.up*1.5f;
             var face=world-eye;
             if(face.sqrMagnitude<.001f) face=forward;

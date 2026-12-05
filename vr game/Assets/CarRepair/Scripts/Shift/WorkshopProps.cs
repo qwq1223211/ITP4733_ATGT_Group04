@@ -88,6 +88,20 @@ namespace CarRepair
         {
             if (!go.TryGetComponent<WorkshopPushButton>(out var button)) button = go.AddComponent<WorkshopPushButton>();
             button.Pressed = action;
+            // XRBaseInteractable skips trigger colliders during auto-discovery on OnEnable.
+            // Explicitly register every collider on this button so trigger-based ray/touch buttons ALWAYS work!
+            if (button.colliders.Count == 0)
+            {
+                var found = go.GetComponents<Collider>();
+                if (found.Length > 0)
+                {
+                    bool wasEnabled = button.enabled;
+                    if (wasEnabled && go.activeInHierarchy) button.enabled = false;
+                    for (int i = 0; i < found.Length; i++)
+                        if (found[i] && !button.colliders.Contains(found[i])) button.colliders.Add(found[i]);
+                    if (wasEnabled && go.activeInHierarchy) button.enabled = true;
+                }
+            }
             return button;
         }
 
@@ -98,6 +112,18 @@ namespace CarRepair
             body.useGravity = false;
             if (!go.TryGetComponent<WorkshopGrab>(out var grab)) grab = go.AddComponent<WorkshopGrab>();
             grab.Released = onRelease;
+            if (grab.colliders.Count == 0)
+            {
+                var found = go.GetComponents<Collider>();
+                if (found.Length > 0)
+                {
+                    bool wasEnabled = grab.enabled;
+                    if (wasEnabled && go.activeInHierarchy) grab.enabled = false;
+                    for (int i = 0; i < found.Length; i++)
+                        if (found[i] && !grab.colliders.Contains(found[i])) grab.colliders.Add(found[i]);
+                    if (wasEnabled && go.activeInHierarchy) grab.enabled = true;
+                }
+            }
             return grab;
         }
     }

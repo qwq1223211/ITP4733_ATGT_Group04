@@ -9,19 +9,24 @@ namespace CarRepair
     public sealed class WorkshopShift : MonoBehaviour
     {
         internal enum Page { Work, Stations, Controls, Settings, Pause, ExitToMenu, RestartJob, RestartShift, Tickets, Receipt, TicketDetails, Inspect, Details, Position, Guide, Intake, Shop }
-        internal static readonly string[] Vehicles = { "Ashford64 sedan", "City hatchback", "Service van" };
-        internal static readonly string[] Complaints = { "Wash and service the Ashford64", "Cabin blower speed 2 cutout", "Rear tyre slow pressure leak" };
+        internal static readonly string[] Vehicles = { "Ashford64 sedan", "Ashford64 executive", "Ashford64 fleet" };
+        internal static readonly string[] Complaints =
+        {
+            "Wash and service the Ashford64",
+            "Seated cabin electrical, battery & valve cover overhaul",
+            "Hydraulic lift brake pad & rear tyre valve overhaul"
+        };
         internal static readonly string[] CustomerNotesEn =
         {
             "Customer: \"Muddy backroads left the shell filthy—filter's choked, left lamp out, coolant due, wipers streak.\"\nTasks: High-pressure wash · Air filter · Headlamp · Radiator · Wipers",
-            "Customer: \"The cabin blower works on 1 and 3, but cuts out completely on speed 2.\"\nTasks: Diagnose speed-2 dropout · Remove switch · Clean oxidized copper track on bench",
-            "Customer: \"The right-rear tyre keeps losing air on delivery routes.\"\nTasks: Two-post lift · Remove 4 lugs · Bubble-test valve · Replace Schrader core · 240 kPa"
+            "Customer: \"Speed 2 blower cuts out, battery cranks weak, and there's oil weeping around the valve cover.\"\nTasks: Sit in driver cabin · Blower module · 12V battery · Valve cover gasket · Start & verify",
+            "Customer: \"Right-rear tyre is losing air, rear brakes squeal heavily, and the right tail light is out.\"\nTasks: Hydraulic lift · 2-bolt brake caliper & pad · Tyre valve & 240 kPa inflator · Open trunk & fix right tail lamp"
         };
         internal static readonly string[] CustomerNotesZh =
         {
             "车主留言：「刚跑完泥路车身满是泥，进气发闷、左前灯不亮、水箱渗液、雨刷刮不净。」\n任务：高压洗车 · 空气滤芯 · 左前灯 · 冷却水箱 · 前挡雨刷",
-            "车主留言：「车厢空调 1 档和 3 档正常，但切到 2 档就会突然断风停转。」\n任务：副驾排查二档断风 · 拆开关上台架 · 清洁氧化铜触点 · 装车复测三档",
-            "车主留言：「配送货车右后胎总是慢漏气，需要升车卸轮查出漏点并更换气门芯。」\n任务：双柱举升 · 棘轮卸 4 颗螺母 · 检漏液查冒泡 · 换气门芯 · 240 kPa 复测"
+            "车主留言：「空调 2 档断风、打火无力电瓶灯亮，气门室盖边缘也在渗机油。」\n任务：射线入座驾驶舱排查 · 拆副驾下护板换调速模块 · 更换蓄电池 · 掀盖擦净凸轮轴腔换密封垫 · 点火复测",
+            "车主留言：「右后胎总是慢漏气，后轮刹车异响，而且右后尾灯也不亮了。」\n任务：双柱举升拆右后轮 · 双销拆红卡钳换陶瓷片 · 气门芯换新充至 240 kPa · 掀后备箱拆内衬修右尾灯"
         };
         ShiftRun run = new ShiftRun();
         PartAudio vehicleAudio;
@@ -40,7 +45,7 @@ namespace CarRepair
         AshfordServiceCar parkedAshford;
         Vector3 firstSedanHome;
         Quaternion firstSedanHeading;
-        internal AshfordServiceCar FirstCar { get; private set; }
+        public AshfordServiceCar FirstCar { get; private set; }
         public Transform Sedan => FirstCar ? FirstCar.Frame : legacySedan;
         public WorkshopPlayer Player { get; private set; }
         public WorkshopJob ActiveJob { get; private set; }
@@ -89,6 +94,7 @@ namespace CarRepair
             while (props && !props.Find("Repair parts cart")) props = props.parent;
             if (!props) { Debug.LogError("Workshop shift could not find the parts cart."); enabled = false; return; }
             Cart = props.Find("Repair parts cart");
+            BuildCartSummonHandle();
             // The original display wrench occupied the same patch of wood as the working vise.
             var displayWrench = props.parent ? props.parent.Find("Wrench") : null;
             if (displayWrench) displayWrench.gameObject.SetActive(false);
@@ -182,6 +188,55 @@ namespace CarRepair
             Land(target);
         }
 
+        void BuildCartSummonHandle()
+        {
+            if (!Cart || Cart.Find("Cart summon bar")) return;
+            var barRoot = WorkshopProps.Node(Cart, "Cart summon bar", new Vector3(0f, .86f, -.63f)).transform;
+            var grip = WorkshopProps.Box(barRoot, "Summon cart handle", Vector3.zero, new Vector3(.38f, .036f, .042f), WorkshopMenuStyle.TealAccent);
+            grip.GetComponent<MeshFilter>().sharedMesh = WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            grip.GetComponent<Renderer>().sharedMaterial = WorkshopToolModels.AnodizedTeal;
+            grip.GetComponent<BoxCollider>().isTrigger = true;
+            var btn = WorkshopProps.Button(grip, SummonCartNearPlayer);
+            btn.MaxRayDistance = 4.2f;
+            btn.PromptProvider = () => WorkshopLocale.Tr("Trigger · Pull cart here", "扳机 · 把工具车拉到身边");
+        }
+
+        public void SummonCartNearPlayer()
+        {
+            if (!Cart || !Player || !Player.Head || Paused || PanelOpen || Player.IsSeatedInCabin) return;
+            Vector3 headFloor = new Vector3(Player.Head.position.x, 0f, Player.Head.position.z);
+            Vector3 lookFlat = Vector3.ProjectOnPlane(Player.Head.forward, Vector3.up).normalized;
+            if (lookFlat.sqrMagnitude < .01f) lookFlat = Vector3.forward;
+            Vector3 rightFlat = Vector3.Cross(Vector3.up, lookFlat).normalized;
+
+            // Try placing ~0.92m to the player's side/front-side while staying safely outside the car chassis & lift columns!
+            Vector3 chosen = headFloor + rightFlat * .92f + lookFlat * .22f;
+            if (FirstCar)
+            {
+                Vector3 localP = FirstCar.Frame.InverseTransformPoint(headFloor);
+                float side = localP.x >= 0f ? 1f : -1f;
+                float safeX = side * Mathf.Max(Mathf.Abs(localP.x) + .68f, 1.82f);
+                float safeZ = Mathf.Clamp(localP.z, -2.35f, 2.15f);
+                // Keep clear of two-post hydraulic lift columns around z ∈ [-0.55, +0.55] on Ticket #3
+                if (ActiveJob is WheelJob && Mathf.Abs(safeZ) < .78f)
+                    safeZ = localP.z < 0f ? -.98f : .98f;
+                chosen = FirstCar.Point(new Vector3(Mathf.Clamp(safeX, -3.1f, 3.1f), 0f, safeZ));
+                chosen.y = 0f;
+            }
+            Vector3 toPlayer = headFloor - chosen;
+            Quaternion rot = toPlayer.sqrMagnitude > .01f
+                ? Quaternion.LookRotation(Vector3.Cross(toPlayer.normalized, Vector3.up), Vector3.up)
+                : Cart.rotation;
+            // Face the -Z front side of the cart toward the player!
+            if (Vector3.Dot(rot * Vector3.back, toPlayer.normalized) < 0f)
+                rot = Quaternion.Euler(0f, 180f, 0f) * rot;
+
+            Cart.SetPositionAndRotation(chosen, rot);
+            Physics.SyncTransforms();
+            WorkshopAtmosphere.PlayHoodClunk();
+            Player.Pulse(Cart, .26f, .045f);
+        }
+
         Transform Anchor(string title, Vector3 world, float yaw)
         {
             var point = WorkshopProps.Node(transform, title, Vector3.zero).transform;
@@ -216,7 +271,7 @@ namespace CarRepair
             reportErrors=0;
             installAttempts=0;
             LastJob = index;
-            Bay.position=bayHome+(index==1 ? Vector3.forward*.95f : Vector3.zero);
+            Bay.position=bayHome;
             otherFender = false;
             SetPause(false);
             View = Page.Work;
@@ -229,7 +284,7 @@ namespace CarRepair
             Type[] jobs = { typeof(FirstSedanJob), typeof(CabinJob), typeof(WheelJob) };
             ActiveJob = (WorkshopJob)jobRoot.AddComponent(jobs[index]);
             Station = index == 1 ? ServiceStation.Cabin :
-                index == 2 ? ServiceStation.Lift : ServiceStation.Hood;
+                index == 2 ? ServiceStation.Wheel : ServiceStation.Hood;
             lastWorkStation = Station;
             ParkCart(Station);
             ActiveJob.Begin(this,guided);
@@ -248,13 +303,14 @@ namespace CarRepair
                 Destroy(FirstCar.gameObject);
                 FirstCar = null;
             }
-            if (parkedAshford) parkedAshford.gameObject.SetActive(ticket == 0);
+            bool usesStudioAshford = ticket >= 0 && ticket <= 2;
+            if (parkedAshford) parkedAshford.gameObject.SetActive(false);
             legacySedan.gameObject.SetActive(false);
-            if (legacyContactRoot) legacyContactRoot.gameObject.SetActive(ticket != 0 && legacyContactsEnabled);
+            if (legacyContactRoot) legacyContactRoot.gameObject.SetActive(!usesStudioAshford && legacyContactsEnabled);
             vehicleAudio = legacySedan.GetComponent<PartAudio>();
-            if (ticket != 0) return;
+            if (!usesStudioAshford) return;
 
-            if (parkedAshford)
+            if (ticket == 0 && parkedAshford)
             {
                 parkedAshford.gameObject.SetActive(true);
                 FirstCar = parkedAshford;
@@ -263,7 +319,8 @@ namespace CarRepair
             else
             {
                 var instance = Instantiate(FleetVehicleLibrary.Load().firstSedan, firstSedanHome, firstSedanHeading);
-                instance.name = "Ashford64 - First ticket";
+                instance.name = ticket == 0 ? "Ashford64 - First ticket" :
+                    ticket == 1 ? "Ashford64 - Executive cabin ticket" : "Ashford64 - Fleet wheel & brake ticket";
                 instance.transform.SetParent(legacySedan.parent, true);
                 FirstCar = instance.AddComponent<AshfordServiceCar>();
             }
@@ -277,6 +334,7 @@ namespace CarRepair
         {
             if(motionHint) motionHint.Stop();
             Inspection?.Close();
+            if(Player) Player.ClearSeatImmediate();
             foreach (var hand in FindObjectsOfType<WorkshopHandInteractor>())
                 if (hand && hand.hasSelection && hand.interactionManager) hand.interactionManager.CancelInteractorSelection((IXRSelectInteractor)hand);
             Player.ResetTools();
@@ -436,10 +494,11 @@ namespace CarRepair
         {
             if (station == ServiceStation.Desk) return true;
             if (!ActiveJob) return false;
-            if (ActiveJob is FirstSedanJob || ActiveJob is SedanMountJob) return station==ServiceStation.Hood;
-            return station == ServiceStation.Bench || (run.Job == 1 ? station == ServiceStation.Cabin :
-                run.Job == 3 ? station == ServiceStation.Hood || station == ServiceStation.Cabin :
-                run.Job == 2 ? station == ServiceStation.Lift || station == ServiceStation.Wheel : station == ServiceStation.Hood);
+            if (ActiveJob is FirstSedanJob || ActiveJob is SedanMountJob) return station == ServiceStation.Hood;
+            // Car #2 and Car #3 are full walk-around bay repairs matching Car #1 — zero forced bench teleports!
+            if (ActiveJob is CabinJob) return station == ServiceStation.Cabin;
+            if (ActiveJob is WheelJob) return station == ServiceStation.Wheel;
+            return station == ServiceStation.Bench || station == ServiceStation.Hood;
         }
 
         bool TravelBlocked => Player.BusyHands || !Player.ToolsStowed || (ActiveJob && !ActiveJob.CanTravel);
@@ -524,14 +583,20 @@ namespace CarRepair
                     rotation = Quaternion.LookRotation(Vector3.back * end);
                 }
             }
-            else if (station == ServiceStation.Cabin)
+            else if (station == ServiceStation.Cabin && FirstCar)
             {
-                // Place the parts cart rear-right of the doorway — completely clear of the swung open green passenger door.
-                position = Bay.position + new Vector3(1.52f,0,-.88f);
-                rotation = Quaternion.Euler(0,-40f,0);
+                // Place parts cart beside front-left (driver side nose, clear of open DoorFL and hood!)
+                position = FirstCar.Point(new Vector3(-1.82f, 0f, 1.38f));
+                position.y = 0f;
+                rotation = Quaternion.LookRotation(FirstCar.Frame.right, Vector3.up);
             }
-            else if (station == ServiceStation.Lift || station == ServiceStation.Wheel)
-                position = Bay.position + new Vector3(1.39f,0,-2.58f);
+            else if ((station == ServiceStation.Lift || station == ServiceStation.Wheel) && FirstCar)
+            {
+                // Place parts cart cleanly behind the lift post on the WheelRR side (zero post clipping, 1 step from hub & cradle!)
+                position = FirstCar.Point(new Vector3(2.62f, 0f, -1.05f));
+                position.y = 0f;
+                rotation = Quaternion.LookRotation(-FirstCar.Frame.right, Vector3.up);
+            }
             else
                 position = Bay.position + new Vector3(-1.44f,0,-2.55f);
             Cart.SetPositionAndRotation(position,rotation);
@@ -544,9 +609,32 @@ namespace CarRepair
             switch (station)
             {
                 case ServiceStation.Bench: p = Bench.position + Vector3.right*.64f; break;
-                case ServiceStation.Cabin: p += new Vector3(1.48f,0,.14f); forward = new Vector3(-1f,0,.16f); break;
-                case ServiceStation.Wheel: p += new Vector3(1.66f,0,-1.25f); break;
-                case ServiceStation.Lift: p += new Vector3(2.38f,0,.36f); forward = new Vector3(-.85f,0,-.32f); break;
+                case ServiceStation.Cabin:
+                    if (FirstCar)
+                    {
+                        // Stand cleanly outside the DRIVER door (DoorFL) facing the car & tool cart!
+                        p = FirstCar.Point(new Vector3(-1.82f, 0f, -.18f));
+                        forward = FirstCar.Point(new Vector3(-.35f, 0f, .05f)) - p;
+                    }
+                    else { p += new Vector3(1.78f, 0, .12f); forward = Vector3.left; }
+                    break;
+                case ServiceStation.Wheel:
+                    if (FirstCar)
+                    {
+                        // Stand cleanly outside the WheelRR & rear flank, well clear of the lift column, viewing wheel + lift + cradle + cart!
+                        p = FirstCar.Point(new Vector3(2.75f, 0f, -2.05f));
+                        forward = FirstCar.Point(new Vector3(.55f, 0f, -.85f)) - p;
+                    }
+                    else { p += new Vector3(-2.75f, 0, 2.05f); forward = new Vector3(.65f, 0, -.75f); }
+                    break;
+                case ServiceStation.Lift:
+                    if (FirstCar)
+                    {
+                        p = FirstCar.Point(new Vector3(-2.15f, 0f, .10f));
+                        forward = FirstCar.Frame.right;
+                    }
+                    else { p += new Vector3(2.15f, 0, -.10f); forward = Vector3.left; }
+                    break;
                 case ServiceStation.Desk: p = new Vector3(-2.85f,0,-3.7f); forward = Vector3.forward; break;
                 case ServiceStation.Hood:
                     if(ActiveJob is FirstSedanJob first)

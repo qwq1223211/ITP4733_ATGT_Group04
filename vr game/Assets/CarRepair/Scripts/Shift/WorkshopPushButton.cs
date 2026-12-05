@@ -10,6 +10,9 @@ namespace CarRepair
     public sealed class WorkshopPushButton : XRSimpleInteractable
     {
         public Action Pressed { get; set; }
+        public float MaxRayDistance { get; set; } = 1.75f;
+        public Func<string> PromptProvider { get; set; }
+        public Action<bool> RayHovered { get; set; }
 
         TextMeshPro legend;
         GameObject selectionMark;
