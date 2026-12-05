@@ -129,10 +129,10 @@ namespace CarRepair.Editor
             yield return null;
             if(shop.TravelKey.name!="Hand over") throw new Exception("Completing the sedan must expose delivery.");
             var note=shop.Cart.Find("Handwritten service note");
-            if(!note.GetComponentsInChildren<TMPro.TextMeshPro>().Any(t=>t.text==WorkshopLocale.Tr("Stations  /  Hand over","到工具车交车")))
+            if(!note.GetComponentsInChildren<TMPro.TextMeshPro>().Any(t=>t.text==WorkshopLocale.Tr("READY FOR HANDOVER","维修完成，可交车")))
                 throw new Exception("Completed physical note must make handover discoverable.");
-            var strikes=note.GetComponentsInChildren<LineRenderer>().Where(line=>line.name=="Red ink strike").ToArray();
-            if(strikes.Length!=4 || strikes.Any(line=>!line.enabled)) throw new Exception("Four completed checks must be crossed out on the cart.");
+            var checks=note.GetComponentsInChildren<LineRenderer>().Where(line=>line.name=="Completed check").ToArray();
+            if(checks.Length!=5 || checks.Any(line=>!line.enabled)) throw new Exception("Five work order rows must be checked on the cart.");
             WorkshopShiftSceneAudit.Render("cart-note-complete.png",note.position+Vector3.up*.55f-shop.Cart.forward*.25f,note.position,50);
             WorkshopShiftSceneAudit.Render("wiper-complete.png",job.Wiper.transform.position+new Vector3(-1.55f,1.8f,-.55f),FirstSedanChecks.Find(job.Wiper.transform,"Blade clip").position,54);
             Debug.Log("First sedan: wash, release catch, lift hood, walk around, three engine repairs and exterior wiper passed.");

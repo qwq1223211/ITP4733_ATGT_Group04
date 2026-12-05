@@ -96,7 +96,7 @@ namespace CarRepair
         bool remote, touched, blocked, wantSelect, gated = true, suppressTouch = true, awaitGrip, oldGrip, oldTrigger;
         float ratchetReleaseStart=float.NegativeInfinity;
         bool oldHelp, oldPanel, oldMenu, left, hasEverTracked;
-        bool allowTrackedHold;
+        bool allowTrackedHold, menuInputArmed;
         float cueUntil, helpUntil;
         XRController device;
         AxisControl squeeze, pull;
@@ -107,6 +107,8 @@ namespace CarRepair
         public bool Tracked { get; private set; }
         internal bool TriggerHeld { get; private set; }
         public bool GripHeld { get; private set; }
+        internal bool GripPressed { get; private set; }
+        internal bool EngineGripLatched { get; set; }
         public Ray AimRay
         {
             get
@@ -173,12 +175,13 @@ namespace CarRepair
             prompt.gameObject.SetActive(false);
             marker.SetActive(false);
             ray.enabled = false;
-            menuRay=WorkshopMenuStyle.NewRay(transform,left ? new Color32(93,236,225,255) : new Color32(255,192,67,255));
+            menuRay=WorkshopMenuStyle.NewRay(transform,left ? WorkshopMenuStyle.Paper : WorkshopMenuStyle.Amber);
         }
 
         void Bind(XRController next)
         {
             device = next;
+            menuInputArmed = false;
             if (device == null)
             {
                 squeeze = pull = null;
@@ -248,7 +251,9 @@ namespace CarRepair
             {
                 // The pickup threshold should not be the release threshold. Turning
                 // against a stop can briefly ease the squeeze without letting go.
-                grip=gripPress || gripPressure>(oldGrip?.34f:.60f);
+                // A bent wrist at the Ashford's tight stays can ease the grip without opening the hand.
+                float releasePressure=player.ServicingFirstSedan ? .20f : .34f;
+                grip=gripPress || gripPressure>(oldGrip ? releasePressure : .60f);
                 if(grip || !oldGrip) ratchetReleaseStart=float.NegativeInfinity;
                 else
                 {
@@ -262,6 +267,12 @@ namespace CarRepair
             bool trigger = tracked && (Down(triggerButton) || (pull?.ReadValue() ?? 0) > .65f);
             bool h = tracked && Down(help), b = tracked && Down(panel), m = tracked && left && Down(menu);
             Stick = tracked && stick != null ? stick.ReadValue() : Vector2.zero;
+            // Menus still work while gripping a tool. A tracking loss must re-arm
+            // this hand from neutral before a held control can confirm a choice.
+            bool menuInputAvailable = tracked && !player.Suspended;
+            bool acceptMenu = menuInputAvailable && menuInputArmed;
+            if (!menuInputAvailable) menuInputArmed = false;
+            else if (!trigger && !h && !b && !m) menuInputArmed = true;
             bool wasGated = gated;
             if (tracked && !player.Suspended && (!grip || allowTrackedHold) && !trigger && !h && !b && !m && Stick.sqrMagnitude < .09f)
             {
@@ -274,9 +285,10 @@ namespace CarRepair
             GripHeld = accept && grip;
             HelpPressed = accept && h && !oldHelp;
             PanelPressed = accept && b && !oldPanel;
-            MenuPressed = tracked && !player.Suspended && m && !oldMenu;
+            MenuPressed = acceptMenu && m && !oldMenu;
             bool gripDown = accept && grip && !oldGrip;
-            bool menuClick = tracked && !player.Suspended && trigger && !oldTrigger;
+            GripPressed = gripDown;
+            bool menuClick = acceptMenu && trigger && !oldTrigger;
             bool triggerDown = accept && trigger && !oldTrigger;
             oldGrip = grip;
             oldTrigger = trigger;
@@ -293,7 +305,7 @@ namespace CarRepair
             var finger=transform.TransformPoint(new Vector3(left ? .026f : -.026f,-.012f,.111f));
             bool hold = HoldsPart;
             bool menuVisible=player.MenuVisible;
-            menuRay.enabled=false;
+            WorkshopMenuStyle.HideRay(menuRay);
             if(menuVisible)
             {
                 candidate=null;
@@ -305,6 +317,7 @@ namespace CarRepair
                     var aim=AimRay;
                     bool hit=WorkshopMenuStyle.Pick(aim,out var button,out var end);
                     WorkshopMenuStyle.DrawRay(menuRay,aim,end,hit);
+                    if(hit) button.PointAt(trigger);
                     if(hit && menuClick)
                     {
                         Pulse(.10f,.035f);
@@ -313,7 +326,7 @@ namespace CarRepair
                     }
                 }
             }
-            else if (!accept || hold)
+            else if (!accept || hold || EngineGripLatched)
             {
                 candidate = null;
                 lastContact = null;
@@ -351,10 +364,15 @@ namespace CarRepair
                 UpdateCue();
             }
             previousFinger=finger;
-            if (canvasPointer) canvasPointer.enableUIInteraction = !menuVisible && accept && !hold && candidate == null;
-            bool tool = hold && player.IsBeltTool(interactablesSelected[0]);
-            bool handle = hold && !(interactablesSelected[0] is XRGrabInteractable);
-            glove.Tool = tool ? interactablesSelected[0].transform : null;
+            if (canvasPointer) canvasPointer.enableUIInteraction = !menuVisible && accept && !hold && !EngineGripLatched && candidate == null;
+            var held = hold ? interactablesSelected[0] : null;
+            var sprayGrip=(held as WorkshopGrab)?.SprayGrip;
+            bool beltTool = held!=null && player.IsBeltTool(held);
+            bool tool=beltTool || sprayGrip;
+            bool handle = held!=null && !(held is XRGrabInteractable);
+            glove.Tool = sprayGrip ? sprayGrip : beltTool ? held.transform : null;
+            glove.SprayGrip = sprayGrip;
+            glove.SprayPull = sprayGrip && TriggerHeld;
             glove.Pose(tracked, grip || hold, hold && !tool && !handle,
                 !hold && candidate is WorkshopPushButton, tracked && Down(thumbTouch), tracked && Down(indexTouch), Time.unscaledDeltaTime);
             if (!tracked && hasEverTracked && (!player.ServicingFirstSedan || (device!=null && HoldsPart))) ShowTrackingHint();

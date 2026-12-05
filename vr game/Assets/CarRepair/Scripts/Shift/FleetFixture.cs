@@ -40,14 +40,22 @@ namespace CarRepair
                 marker.transform.localRotation=Quaternion.Euler(0,0,45);
                 marker.GetComponent<Collider>().enabled=false;
                 actionText=Text(actionSign,"",V(0,0,-.0025f),.023f);
+                WorkshopLocale.Apply(actionText);
             }
             actionSign.gameObject.SetActive(true);
             var forward=target.position-head.position;
             if (forward.sqrMagnitude<.0001f) return;
             actionSign.position=target.position+Vector3.up*.078f-forward.normalized*.065f;
             actionSign.rotation=Quaternion.LookRotation(actionSign.position-head.position,Vector3.up);
-            var next=ActionText(target);
-            if (actionText.text!=next) actionText.text=next;
+            SetLocalizedText(actionText,WorkshopMenuText.Display(ActionText(target)));
+        }
+
+        protected static void SetLocalizedText(TextMeshPro label,string text)
+        {
+            var font=WorkshopLocale.Chinese && WorkshopLocale.ChineseFont ?
+                WorkshopLocale.ChineseFont : TMP_Settings.defaultFontAsset;
+            if(font && label.font!=font) label.font=font;
+            if(label.text!=text) label.text=text;
         }
 
         protected static Vector3 V(float x,float y,float z) => new Vector3(x,y,z);

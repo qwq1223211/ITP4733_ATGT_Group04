@@ -9,6 +9,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.XR.Management;
 using UnityEngine.SceneManagement;
+using UnityEngine.Rendering.Universal;
 using Object=UnityEngine.Object;
 
 namespace CarRepair.Editor
@@ -115,9 +116,10 @@ namespace CarRepair.Editor
             var eye=camera.transform.position;
             shift.TogglePause();
             var board=shift.GetComponent<WorkshopBoard>();
-            Require(SceneManager.GetActiveScene().name=="Pause Menu" && camera.cullingMask==WorkshopMenuStyle.Mask &&
+            Require(SceneManager.GetActiveScene().name=="Pause Menu" && camera.cullingMask==(originalMask & ~WorkshopMenuStyle.Mask) &&
+                camera.GetUniversalAdditionalCameraData().cameraStack.Exists(c=>c && c.cullingMask==WorkshopMenuStyle.Mask) &&
                 board.Display.gameObject.scene==SceneManager.GetActiveScene() && Time.timeScale==0f,
-                "Pause scene must hide workshop geometry and pause the active ticket.");
+                "Pause must preserve the workshop view, overlay the menu and pause the active ticket.");
             var resume=board.Display.Find("Resume");
             Require(resume,"Pause scene needs a resume target.");
             var direction=(resume.position-eye).normalized;

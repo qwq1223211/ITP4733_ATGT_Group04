@@ -56,6 +56,7 @@ namespace CarRepair
                 if(!tyre) return null;
                 if(ReadyForReading) return readingHandle;
                 if(tyre.Held) return place!=Place.Cart ? cart : shift.Station==ServiceStation.Bench ? rack : axle;
+                if(shift.Station==ServiceStation.Lift && AtAxle && place==Place.Hub && !AllLugs(2)) return null;
                 if(shift.Station==ServiceStation.Lift && (Moving || !AtAxle || test.Passed)) return test.Passed?lowStop:highStop;
                 if(place==Place.Cart || test.Passed && place==Place.Rack) return wheel;
                 if(place==Place.Hub)
@@ -97,6 +98,8 @@ namespace CarRepair
             {
                 if (test.EmptyStem) return "Insert core";
                 if (test.WetValve) return test.Replaced ? "Watch seal" : "Watch bubbles";
+                if (key.Held && test.Pressure<=2)
+                    return WorkshopLocale.Tr("Key: Undo core CCW","拆芯器逆时针卸旧芯");
                 return key.Held ? "Turn core out" : "Dab valve";
             }
             return test.Passed ? "Tighten lug" : "Loosen lug";
@@ -119,7 +122,13 @@ namespace CarRepair
         {
             shift=owner;
             var old=shift.Cart.parent ? shift.Cart.parent.Find("VehicleLift") : null;
-            if(old) { legacy=old.gameObject; restoreLegacy=legacy.activeSelf; legacy.SetActive(false); }
+            if(old)
+            {
+                legacy=old.gameObject;
+                restoreLegacy=legacy.activeSelf;
+                HideLegacyLiftMasts(old);
+                legacy.SetActive(false);
+            }
             var lift=Own(shift.Bay,"Two post wheel lift",Vector3.zero);
             moving=Node(lift,"Sliding carriages and vehicle",Vector3.zero);
             BuildLift(lift);
@@ -220,6 +229,7 @@ namespace CarRepair
             WorkshopProps.Cylinder(control,"Cable gland",V(.086f,-.19f,0),V(.035f,.013f,.035f),Recess).GetComponent<Collider>().enabled=false;
             Rod(control,"Control loom",V(.086f,-.198f,0),V(.086f,-.27f,.07f),.015f,.015f,Recess).GetComponent<Collider>().enabled=false;
             liftReadout=Text(control,"DELIVERY",V(0,.117f,-.048f),.021f);
+            WorkshopLocale.Apply(liftReadout);
             for(int i=0;i<3;i++)
             {
                 int stop=i;
@@ -403,6 +413,7 @@ namespace CarRepair
             if(!tyre) return;
             if(shift.Paused) { escapingAir.volume=0; return; }
             MoveLift(Time.deltaTime);
+            if(!Moving) RefreshLiftReadout();
             if(shift.PanelOpen) return;
             if(epoch!=shift.Player.TrackingEpoch)
             { epoch=shift.Player.TrackingEpoch; coreEngaged=fluidTouch=false; coreTurn=0; SocketFastener.Disengage(ref engagedLug,pawl); }
@@ -527,6 +538,24 @@ namespace CarRepair
             if(mountedReading) e+=" Installed gauge: "+Mathf.RoundToInt(sampledPressure)+" kPa.";
             return e.Length>0?e.TrimEnd():"Leak source unobserved.";
         }
+        void RefreshLiftReadout()
+        {
+            if(AtAxle && shift.Station==ServiceStation.Lift)
+            {
+                if(place!=Place.Hub)
+                {
+                    SetLocalizedText(liftReadout,WorkshopLocale.Tr("Refit rear wheel","先装回后轮"));
+                    return;
+                }
+                if(!AllLugs(2))
+                {
+                    SetLocalizedText(liftReadout,WorkshopLocale.Tr("Tighten 4 lugs","拧紧四颗螺母"));
+                    return;
+                }
+            }
+            SetLocalizedText(liftReadout,Moving?"MOVING":AtAxle?"WHEEL  •  LOCKED":liftHeight>.01f?"HOOD  •  LOCKED":"DELIVERY");
+        }
+
         int StateBits() => (test.ValveBubbles?1:0) | (test.EmptyStem?2:0) | (test.Replaced?4:0) | (test.Passed?8:0);
         void Refresh()
         {
@@ -538,7 +567,7 @@ namespace CarRepair
             mountedGauge.gameObject.SetActive(ready);
             mountedReadout.text=verified?Mathf.RoundToInt(sampledPressure)+" kPa":"-- kPa";
             shift.SetVerified(verified);
-            liftReadout.text=Moving?"MOVING":AtAxle?"WHEEL  •  LOCKED":liftHeight>.01f?"HOOD  •  LOCKED":"DELIVERY";
+            RefreshLiftReadout();
             for(int i=0;i<lugs.Length;i++)
             {
                 var lug = lugs[i];
@@ -568,8 +597,9 @@ namespace CarRepair
             if(escapingAir) escapingAir.Stop();
             if(leakSound) Destroy(leakSound);
             if(lugMesh) Destroy(lugMesh);
-            if(legacy) legacy.SetActive(restoreLegacy);
             base.OnDisable();
+            if(legacy) legacy.SetActive(restoreLegacy);
+            RestoreLegacyLiftMasts();
         }
     }
 }

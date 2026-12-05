@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
 using static CarRepair.WorkshopProps;
 
@@ -9,6 +10,8 @@ namespace CarRepair
         internal readonly AshfordServiceCar Car;
         internal readonly Transform Frame, Shield, Nut, Lid, Dirty, Spare, Seat, Plug, Socket, ToolTray, UsedTray, CleanTray;
         internal readonly Transform Gauge, Pointer, SeatedTool;
+        internal readonly Transform LampSeat, LampRetainer, UsedLamp, SpareLamp;
+        internal readonly Transform UsedFilterZone, UsedLampRest, UsedLampZone;
         internal readonly Transform[] Clips = new Transform[2];
         internal readonly Dictionary<string, Transform> Points = new Dictionary<string, Transform>();
         internal static readonly Color Steel = new Color32(151,163,165,255);
@@ -23,6 +26,9 @@ namespace CarRepair
         static readonly Vector3 socketPoint=new Vector3(-.457f,.791f,1.897f);
         static readonly Vector3 looseOffset=new Vector3(.093f,0,-.013f);
         readonly Quaternion elementRotation;
+        readonly Transform lampClamp, usedLampTray, lampStock, filterStock;
+        readonly TextMeshPro lampStockLabel, newFilterLabel, usedFilterLabel;
+        readonly TMP_FontAsset lampStockFont;
         bool draggingPlug;
         bool lampLeft, lampRight;
 
@@ -89,9 +95,16 @@ namespace CarRepair
             float bottom=spareVisual.bounds.min.y-Spare.position.y;
             var counter=shop.Cart.Find("Counter");
             float surface=shop.Cart.InverseTransformPoint(new Vector3(counter.position.x,counter.GetComponent<BoxCollider>().bounds.max.y,counter.position.z)).y;
-            UsedTray.localPosition=new Vector3(-.156f,surface-bottom,.130f);
+            UsedTray.localPosition=new Vector3(-.256f,surface-bottom,.130f);
             CleanTray.localPosition=new Vector3(.149f,surface-bottom,.130f);
             Spare.position=CleanTray.position;Points.Add("New air filter",Spare);
+            filterStock=Node(shop.Cart,"Air filter stock",Vector3.zero).transform;
+            WorkshopMenuStyle.StockSlot(filterStock,new Vector3(CleanTray.localPosition.x,surface+.001f,.130f),.247f,.171f);
+            WorkshopMenuStyle.StockSlot(filterStock,new Vector3(UsedTray.localPosition.x,surface+.001f,.130f),.247f,.171f);
+            UsedFilterZone=Node(filterStock,"Used filter drop zone",new Vector3(UsedTray.localPosition.x,surface+.002f,.130f)).transform;
+            Points.Add("Used filter rest",UsedTray);
+            newFilterLabel=WorkshopMenuStyle.StockLabel(filterStock,new Vector3(.3615f,surface-.023f,.109f),.019f,-90f,0f);
+            usedFilterLabel=WorkshopMenuStyle.StockLabel(filterStock,new Vector3(-.256f,surface+.0022f,-.040f),.019f,-90f);
             var grime=new MaterialPropertyBlock();grime.SetColor("_BaseColor",new Color(.54f,.43f,.34f));
             Dirty.GetComponent<Renderer>().SetPropertyBlock(grime);
             ToolTray=Node(host,"Ratchet pickup tray",Vector3.zero).transform;
@@ -99,6 +112,46 @@ namespace CarRepair
             Block(ToolTray,"Tool mat",new Vector3(0,-.052f,0),new Vector3(.18f,.016f,.117f),Dark);
             cable=Line("Flexible lamp lead",.004f,Dark,4);
             fit=Line("Part seating guide",.0025f,Amber,4);fit.loop=true;
+            LampSeat=At("Left bulb carrier seat",new Vector3(-.498f,.883f,1.915f));
+            LampSeat.rotation=car.Frame.rotation;
+            Block(LampSeat,"Lamp service housing",new Vector3(0,-.061f,0),new Vector3(.066f,.071f,.048f),Dark);
+            Block(LampSeat,"Carrier flange",new Vector3(0,-.019f,0),new Vector3(.080f,.016f,.063f),Dark);
+            Block(LampSeat,"Carrier opening",new Vector3(0,-.010f,0),new Vector3(.050f,.001f,.038f),new Color32(13,17,17,255));
+            LampRetainer=At("Lamp retaining screw",new Vector3(-.559f,.908f,1.921f));
+            LampRetainer.rotation=car.Frame.rotation;
+            Block(LampRetainer,"Retainer boss",new Vector3(0,-.028f,0),new Vector3(.041f,.038f,.045f),Dark);
+            var screw=Cylinder(LampRetainer,"Captive hex screw",new Vector3(0,-.006f,0),new Vector3(.019f,.006f,.019f),Steel);
+            screw.GetComponent<Collider>().enabled=false;
+            lampClamp=Block(LampRetainer,"Swing clamp",new Vector3(.020f,-.013f,0),new Vector3(.064f,.008f,.017f),Amber);
+            UsedLamp=BulbCarrier(LampSeat,"Old bulb carrier",new Color32(104,81,66,255),new Color32(85,74,63,255));
+            lampStock=Node(shop.Cart,"Left headlamp parts tray",new Vector3(.379f,surface+.138f,-.460f)).transform;
+            Block(lampStock,"Cart lip mount",new Vector3(-.031f,-.071f,0),new Vector3(.117f,.148f,.077f),Dark);
+            Block(lampStock,"Parts tray",new Vector3(0,.008f,0),new Vector3(.179f,.016f,.156f),Dark);
+            WorkshopMenuStyle.StockSlot(lampStock,new Vector3(.018f,.018f,.039f),.076f,.066f);
+            WorkshopMenuStyle.StockSlot(lampStock,new Vector3(.018f,.018f,-.039f),.076f,.066f);
+            SpareLamp=BulbCarrier(lampStock,"New bulb carrier",new Color32(202,217,209,255),new Color32(222,233,226,255));
+            SpareLamp.localPosition=new Vector3(.018f,.048f,.039f);
+            SpareLamp.rotation=LampSeat.rotation;
+            usedLampTray=Node(lampStock,"Used bulb carrier rest",new Vector3(.018f,.048f,-.039f)).transform;
+            UsedLampRest=usedLampTray;
+            UsedLampZone=Node(lampStock,"Used bulb drop zone",new Vector3(.018f,.017f,-.039f)).transform;
+            Points.Add(usedLampTray.name,usedLampTray);
+            var stockSign=Block(lampStock,"Bulb tray sign",new Vector3(-.077f,.052f,0),new Vector3(.152f,.065f,.009f),Dark);
+            stockSign.localRotation=Quaternion.Euler(24f,-90f,0);
+            var stockCopy=Node(lampStock,"Bulb tray label",
+                stockSign.localPosition+stockSign.localRotation*Vector3.back*.006f).transform;
+            stockCopy.localRotation=stockSign.localRotation;
+            lampStockLabel=Label(stockCopy,"",Vector3.zero,.018f);
+            lampStockLabel.color=WorkshopMenuStyle.Paper;
+            lampStockFont=lampStockLabel.font;
+            WorkshopLocale.Apply(lampStockLabel);
+            WorkshopLocale.Changed+=RefreshLampStock;
+            RefreshLampStock();
+            Points.Add(LampSeat.name,LampSeat);
+            Points.Add(LampRetainer.name,LampRetainer);
+            Points.Add(UsedLamp.name,UsedLamp);
+            Points.Add(SpareLamp.name,SpareLamp);
+            Points.Add(ToolTray.name,ToolTray);
             glowMesh=ReflectorInsert();
             glowFinish=new Material(Finish(new Color32(255,231,169,255))) {name="Energized dipped reflector"};
             glowFinish.EnableKeyword("_EMISSION");
@@ -123,6 +176,35 @@ namespace CarRepair
             }
             MovePlug(car.Point(socketPoint+looseOffset),false,false);
             SetAvailable(false);
+        }
+
+        static Transform BulbCarrier(Transform parent,string name,Color collar,Color envelope)
+        {
+            var carrier=Node(parent,name,Vector3.zero).transform;
+            Block(carrier,"Keyed collar",Vector3.zero,new Vector3(.051f,.016f,.034f),collar);
+            Block(carrier,"Finger tab",new Vector3(.011f,.013f,0),new Vector3(.022f,.016f,.027f),collar);
+            Block(carrier,"Bulb envelope",new Vector3(0,-.018f,0),new Vector3(.016f,.022f,.016f),envelope);
+            return carrier;
+        }
+
+        void RefreshLampStock()
+        {
+            lampStockLabel.font=WorkshopLocale.Chinese && WorkshopLocale.ChineseFont ? WorkshopLocale.ChineseFont : lampStockFont;
+            lampStockLabel.text=WorkshopLocale.Tr("HEADLAMP\nUSED       NEW","左前灯灯座\n旧件      新件");
+            newFilterLabel.text=WorkshopLocale.Tr("NEW FILTER","新滤芯");
+            usedFilterLabel.text=WorkshopLocale.Tr("USED FILTER","旧滤芯");
+        }
+
+        internal void PoseLampRetainer(bool loose)
+        {
+            var rotation=Quaternion.Euler(0,loose?105:0,0);
+            lampClamp.SetLocalPositionAndRotation(rotation*new Vector3(.020f,-.013f,0),rotation);
+        }
+
+        internal void DockUsedLamp()
+        {
+            UsedLamp.SetParent(usedLampTray,false);
+            UsedLamp.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
         }
 
         internal void PlaceToolMat(WorkshopShift shop)
@@ -212,8 +294,31 @@ namespace CarRepair
             fit.sharedMaterial=Finish(aligned?Green:Amber);
         }
 
+        internal void ShowLampFit(bool aligned)
+        {
+            fit.enabled=true;
+            for(int i=0;i<4;i++)
+            {
+                var corner=new Vector3(i==0 || i==3 ? -.032f : .032f,.006f,i<2 ? -.025f : .025f);
+                fit.SetPosition(i,LampSeat.TransformPoint(corner));
+            }
+            fit.sharedMaterial=Finish(aligned?Green:Amber);
+        }
+
+        internal void ShowFitAt(Transform zone,float halfWidth,float halfDepth,bool aligned)
+        {
+            fit.enabled=true;
+            for(int i=0;i<4;i++)
+            {
+                var corner=new Vector3(i==0 || i==3 ? -halfWidth : halfWidth,.004f,i<2 ? -halfDepth : halfDepth);
+                fit.SetPosition(i,zone.position+zone.rotation*corner);
+            }
+            fit.sharedMaterial=Finish(aligned?Green:Amber);
+        }
+
         internal void Dispose()
         {
+            WorkshopLocale.Changed-=RefreshLampStock;
             if(glowMesh)Object.Destroy(glowMesh);
             if(glowFinish)Object.Destroy(glowFinish);
             if(Car && Dirty) {
@@ -225,8 +330,10 @@ namespace CarRepair
                 MovePlug(Car.Point(socketPoint),true,false);
             }
             if(Spare)Object.Destroy(Spare.gameObject);
+            if(filterStock)Object.Destroy(filterStock.gameObject);
             if(UsedTray)Object.Destroy(UsedTray.gameObject);
             if(CleanTray)Object.Destroy(CleanTray.gameObject);
+            if(lampStock)Object.Destroy(lampStock.gameObject);
             if(Frame)Object.Destroy(Frame.gameObject);
         }
     }

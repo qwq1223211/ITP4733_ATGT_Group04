@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace CarRepair
@@ -6,6 +7,28 @@ namespace CarRepair
 
     public abstract class WorkshopJob : MonoBehaviour
     {
+        static readonly string[] LegacyLiftMastNames = { "Mast collision -1", "Mast collision 1" };
+        readonly List<BoxCollider> hiddenMasts = new List<BoxCollider>(2);
+
+        // The mast boxes are siblings of the lift model, so hiding the model leaves them in physics.
+        protected void HideLegacyLiftMasts(Transform lift)
+        {
+            foreach (var name in LegacyLiftMastNames)
+            {
+                var mast = lift.parent.Find(name);
+                if (!mast || !mast.TryGetComponent<BoxCollider>(out var shape) || !shape.enabled) continue;
+                hiddenMasts.Add(shape);
+                shape.enabled = false;
+            }
+        }
+
+        protected void RestoreLegacyLiftMasts()
+        {
+            foreach (var shape in hiddenMasts)
+                if (shape) shape.enabled = true;
+            hiddenMasts.Clear();
+        }
+
         public abstract void Begin(WorkshopShift shift, bool guided);
         public virtual void OnStationChanged(ServiceStation station) {}
         public virtual Transform InspectTarget => null;

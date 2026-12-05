@@ -126,15 +126,16 @@ namespace CarRepair.Editor
             if (shift.ActiveJob is FirstSedanJob first && shift.Station==ServiceStation.Hood && !first.HoodOpen)
             {
                 var hook=first.Wash.Hook;
+                if (hook.position.y<.85f || hook.position.y>1.25f)
+                    throw new InvalidOperationException("The parked spray gun must hang between waist and chest height.");
+                // Since 2026-12-04 the first ticket has no fixed order: the mechanic arrives facing the car nose
+                // and the wall gun is a short walk away. Keep it reachable, and keep the hood in the opening view.
                 float approach=Vector3.ProjectOnPlane(hook.position-landing,Vector3.up).magnitude;
-                if (approach>.85f || hook.position.y<.85f || hook.position.y>1.25f)
-                    throw new InvalidOperationException("The parked spray gun must be within one step of arrival.");
-                foreach (var target in new[]{hook,first.HoodTarget})
-                {
-                    var direction=Vector3.ProjectOnPlane(target.position-landing,Vector3.up);
-                    if (Vector3.Angle(facing,direction)>46f)
-                        throw new InvalidOperationException("Opening stance excludes "+target.name+" from the initial horizontal view.");
-                }
+                if (approach>6f)
+                    throw new InvalidOperationException($"The parked spray gun must stay within a short walk of arrival ({approach:F2} m).");
+                var hoodDirection=Vector3.ProjectOnPlane(first.HoodTarget.position-landing,Vector3.up);
+                if (Vector3.Angle(facing,hoodDirection)>46f)
+                    throw new InvalidOperationException("Opening stance excludes "+first.HoodTarget.name+" from the initial horizontal view.");
             }
             if (shift.ActiveJob is CoverJob)
             {

@@ -16,6 +16,7 @@ namespace CarRepair.Editor
             var job=(FirstSedanJob)shop.ActiveJob;
             var wiper=job.Wiper;
             var key=FirstSedanChecks.Find(wiper.transform,"Wiper control");
+            var sweep=FirstSedanChecks.Find(wiper.transform,"Wiper sweep test");
             var mount=FirstSedanChecks.Find(wiper.transform,"Blade clip");
             var old=FirstSedanChecks.Find(wiper.transform,"Worn wiper blade").GetComponent<WorkshopGrab>();
             var rest=shop.Cart.Find("Wiper blade rest");
@@ -44,7 +45,7 @@ namespace CarRepair.Editor
                 yield return Hand(mount.position,mount.rotation);
                 if(spare.transform.parent!=mount) throw new Exception("Replacement blade did not seat at retainer.");
                 yield return Press();
-                yield return Press();
+                yield return Press(sweep);
                 yield return new WaitForSeconds(1.5f);
                 if(!wiper.Complete || wiper.GetComponentsInChildren<LineRenderer>().Any(r=>r.name=="Drying streak" && r.enabled))
                     throw new Exception("Wet wipe did not clear the fitted glass.");
@@ -66,10 +67,10 @@ namespace CarRepair.Editor
                     yield return null;
                 } while(frames<5 || Time.realtimeSinceStartup<until);
             }
-            IEnumerator Press()
+            IEnumerator Press(Transform control=null)
             {
                 var q=Quaternion.LookRotation(Vector3.down,Vector3.forward);
-                Vector3 point=key.position-q*new Vector3(-.026f,-.012f,.111f);
+                Vector3 point=(control ? control : key).position-q*new Vector3(-.026f,-.012f,.111f);
                 yield return Hand(point+Vector3.up*.25f,q);
                 yield return Hand(point,q);
             }

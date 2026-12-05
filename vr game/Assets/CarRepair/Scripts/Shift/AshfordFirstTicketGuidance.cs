@@ -8,9 +8,16 @@ namespace CarRepair
 {
     internal sealed class AshfordFirstTicketGuidance : MonoBehaviour
     {
-        const float HintDelay=20f;
-        static readonly Color BlueInk=new Color32(34,51,69,255), RedInk=new Color32(166,44,47,255);
-        static TMP_FontAsset handwriting;
+        const float HintDelay=12f, TagWidth=.37f, TagHeight=.089f;
+        static readonly Color RedInk=new Color32(142,49,37,255);
+        static readonly string[] CardEnglish={"Left headlamp","Air filter","Cooling circuit","Wiper blade","Body wash"};
+        static readonly string[] CardChinese={"左前灯","空气滤芯","冷却系统","雨刷片","车身清洗"};
+        static readonly string[] HoodActions={"Grip the driver's door handle.","Pull the lever above the pedals.",
+            "Pull the safety catch toward you.","Grip the front edge and lift."};
+        static readonly string[] HoodActionsZh={"抓住驾驶侧门把手。","向后拉踏板上方的拉手。",
+            "朝自己拉前盖下保险扣","抓住前盖边缘，向上抬。"};
+        static readonly Vector2[] PlateSamples={Vector2.zero,new Vector2(-1,-1),new Vector2(1,-1),
+            new Vector2(-1,1),new Vector2(1,1)};
 
         sealed class Door
         {
@@ -26,30 +33,22 @@ namespace CarRepair
         WorkshopShift shop;
         WorkshopHandInteractor[] hands;
         readonly Transform[] lastNear=new Transform[2];
-        readonly LineRenderer[] edges=new LineRenderer[2];
-        readonly LineRenderer[] strikes=new LineRenderer[4];
+        readonly RaycastHit[] cueOcclusionHits=new RaycastHit[24];
+        readonly LineRenderer[] edges=new LineRenderer[2], checks=new LineRenderer[5];
         readonly GameObject[] warnings=new GameObject[4];
         readonly Door[] doors=new Door[4];
-        Transform card, hidden, beacon;
-        TextMeshPro handoverNote, hoodNote, hoodPrompt, hoodAction, hoodLocation;
-        readonly TextMeshPro[] cardLines=new TextMeshPro[4];
-        LineRenderer hoodLeader, coolingPin;
-        float requestedUntil, coolingDepth=.74f;
-        static readonly Vector2[] CoolingPlateSamples =
-        {
-            Vector2.zero, new Vector2(-.14f,-.056f), new Vector2(.14f,-.056f),
-            new Vector2(-.14f,.056f), new Vector2(.14f,.056f)
-        };
-        bool guideInView;
-        static readonly string[] CardEnglish={"Wash body","Fix left lamp","Replace filter","Cooling + wipers"};
-        static readonly string[] CardChinese={"清洗车身","修理左前灯","换空气滤芯","冷却系统和雨刷"};
-        static readonly string[] HoodTitles={"1 / 4   DRIVER DOOR","2 / 4   HOOD RELEASE","3 / 4   SAFETY CATCH","4 / 4   LIFT THE HOOD"};
-        static readonly string[] HoodTitlesZh={"1 / 4   找到驾驶门","2 / 4   拉开车内锁","3 / 4   拨动车头保险扣","4 / 4   抬起前盖"};
-        static readonly string[] HoodActions={"Grip the driver door handle","Grip the lever and pull back","Grip the catch and pull toward you","Grip the front edge and lift"};
-        static readonly string[] HoodActionsZh={"用侧握键抓驾驶侧门把手。","用侧握键抓踏板上方的拉手，向后拉。","抓住前盖下的小扣，朝自己拉。","抓前盖边缘，向上抬。"};
-        float stalled, forceCueUntil;
+        readonly TextMeshPro[] cardLines=new TextMeshPro[5];
+        Transform card, serviceTag, beacon, hidden, lastTarget, feedbackTarget;
+        TextMeshPro header, ticketTitle, ticketFoot, tagText;
+        LineRenderer pin;
+        Topic lastTopic, lastWorkTopic;
+        Cue displayed;
+        float requestedUntil, forceCueUntil, stalled, dwell, opacity, tagDepth=.77f, feedbackUntil;
+        string feedbackEnglish, feedbackChinese;
+        bool tagOnRight;
         AudioSource cardSound;
-        Material lightInk, strikeInk;
+        Material lightInk, tagInk;
+        Mesh cardCheckboxes;
 
         internal void Build(FirstSedanJob owner, WorkshopShift workshop)
         {
@@ -57,8 +56,7 @@ namespace CarRepair
             shop=workshop;
             hands=new[]{shop.Player.LeftHand.GetComponent<WorkshopHandInteractor>(),shop.Player.RightHand.GetComponent<WorkshopHandInteractor>()};
             var inkShader=Shader.Find("Universal Render Pipeline/Unlit");
-            lightInk=new Material(inkShader) {name="Ashford cue ink",color=new Color32(157,224,211,255)};
-            strikeInk=new Material(inkShader) {name="Red pencil",color=RedInk};
+            lightInk=new Material(inkShader) {name="Ashford cue ink",color=WorkshopMenuStyle.Amber};
             for(int i=0;i<edges.Length;i++)
             {
                 edges[i]=Stroke(transform,"Proximity edge",lightInk,.0018f,true);
@@ -67,7 +65,7 @@ namespace CarRepair
                 edges[i].enabled=false;
             }
             for(int i=0;i<doors.Length;i++) BuildDoor(i,new[]{"DoorFL","DoorFR","DoorRL","DoorRR"}[i]);
-            var dot=Cylinder(transform,"Delayed catch cue",Vector3.zero,Vector3.one*.006f,BlueInk);
+            var dot=Cylinder(transform,"Delayed catch cue",Vector3.zero,Vector3.one*.006f,WorkshopMenuStyle.Amber);
             dot.GetComponent<Collider>().enabled=false;
             var dotRenderer=dot.GetComponent<Renderer>();
             dotRenderer.sharedMaterial=lightInk;
@@ -75,7 +73,7 @@ namespace CarRepair
             beacon=dot.transform;
             dot.SetActive(false);
             BuildCard();
-            BuildHoodPrompt();
+            BuildServiceTag();
             BuildWarnings();
             WorkshopLocale.Changed+=RefreshCardLanguage;
             RefreshCardLanguage();
@@ -135,59 +133,37 @@ namespace CarRepair
 
         void BuildCard()
         {
-            if(!handwriting)
-            {
-                var font=Resources.Load<Font>("Kalam-Regular");
-                if(font) handwriting=TMP_FontAsset.CreateFontAsset(font,64,7,
-                    UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA,512,512,AtlasPopulationMode.Dynamic,false);
-            }
             var counter=shop.Cart.Find("Counter").GetComponent<BoxCollider>().bounds;
             var at=shop.Cart.InverseTransformPoint(new Vector3(counter.center.x,counter.max.y,counter.center.z));
-            card=Node(shop.Cart,"Handwritten service note",at+new Vector3(-.079f,.002f,.470f)).transform;
-            card.localRotation=Quaternion.Euler(90f,0,2f);
-            var paper=Box(card,"Ivory paper",Vector3.zero,new Vector3(.332f,.213f,.002f),new Color32(239,229,195,255));
-            paper.GetComponent<Collider>().enabled=false;
-            paper.GetComponent<Renderer>().shadowCastingMode=ShadowCastingMode.Off;
-            var tape=Box(card,"Masking tape",new Vector3(0,.101f,-.0014f),new Vector3(.089f,.022f,.001f),new Color32(215,195,138,255));
-            tape.transform.localRotation=Quaternion.Euler(0,0,-8f);
-            tape.GetComponent<Collider>().enabled=false;
-            tape.GetComponent<Renderer>().shadowCastingMode=ShadowCastingMode.Off;
-            Vector2[][] symbols={
-                new[]{new Vector2(0,.012f),new Vector2(-.009f,-.002f),new Vector2(-.007f,-.009f),new Vector2(0,-.012f),new Vector2(.007f,-.009f),new Vector2(.009f,-.002f),new Vector2(0,.012f)},
-                new[]{new Vector2(-.011f,.009f),new Vector2(.003f,.009f),new Vector2(.008f,.004f),new Vector2(.008f,-.004f),new Vector2(.003f,-.009f),new Vector2(-.011f,-.009f),new Vector2(-.011f,.009f)},
-                new[]{new Vector2(-.011f,-.008f),new Vector2(-.011f,.008f),new Vector2(-.006f,-.008f),new Vector2(0,.008f),new Vector2(.006f,-.008f),new Vector2(.011f,.008f)},
-                new[]{new Vector2(-.011f,-.006f),new Vector2(-.008f,.006f),new Vector2(0,.010f),new Vector2(.008f,.006f),new Vector2(.011f,-.006f),new Vector2(0,-.002f),new Vector2(-.011f,-.006f)}
-            };
+            card=Node(shop.Cart,"Handwritten service note",at+new Vector3(.359f,.155f,-.196f)).transform;
+            card.localRotation=Quaternion.Euler(52f,-90f,2f);
+            CardBox("Clipboard",new Vector3(0,0,.006f),new Vector3(.355f,.246f,.010f),WorkshopMenuStyle.Charcoal);
+            CardBox("Duplicate sheet",new Vector3(.002f,-.0015f,.0008f),new Vector3(.336f,.230f,.003f),new Color32(174,155,121,255));
+            CardBox("Work order paper",Vector3.zero,new Vector3(.333f,.226f,.002f),WorkshopMenuStyle.Paper);
+            CardBox("Steel clamp",new Vector3(.075f,.111f,-.003f),new Vector3(.113f,.018f,.007f),new Color32(85,82,74,255));
+            CardBox("Clamp lip",new Vector3(.075f,.104f,-.007f),new Vector3(.095f,.004f,.003f),new Color32(130,120,100,255));
+            var mount=Box(shop.Cart,"Ticket clip mount",at+new Vector3(.371f,.042f,-.196f),
+                new Vector3(.055f,.086f,.122f),WorkshopMenuStyle.Charcoal);
+            mount.GetComponent<Collider>().enabled=false;
+            mount.transform.SetParent(card,true);
+
+            header=Print("Station",-.145f,.092f,.014f);
+            ticketTitle=Print("Work order title",-.145f,.061f,.027f,FontStyles.Bold);
+            var pressInk=WorkshopMenuStyle.Ink(WorkshopMenuStyle.InkDark);
             for(int i=0;i<cardLines.Length;i++)
             {
-                float y=.061f-i*.042f;
-                var text=Label(card,CardEnglish[i],new Vector3(-.103f,y,-.0018f),.033f);
-                text.name=CardEnglish[i];
-                cardLines[i]=text;
-                text.alignment=TextAlignmentOptions.MidlineLeft;
-                text.rectTransform.pivot=new Vector2(0,.5f);
-                text.rectTransform.sizeDelta=new Vector2(3.3f,1f);
-                text.color=BlueInk;
-                if(handwriting) text.font=handwriting;
-                else text.fontStyle=FontStyles.Italic;
-                text.transform.localRotation=Quaternion.Euler(0,0,i%2==0 ? 2f : -2f);
-                var icon=Stroke(card,"Ink icon",Finish(BlueInk),.0021f,false);
-                icon.positionCount=symbols[i].Length;
-                for(int p=0;p<symbols[i].Length;p++)
-                    icon.SetPosition(p,new Vector3(-.135f+symbols[i][p].x,y+symbols[i][p].y,-.0022f));
-                var strike=Stroke(card,"Red ink strike",strikeInk,.0033f,false);
-                strike.positionCount=3;
-                strike.SetPosition(0,new Vector3(-.11f,y-.009f,-.0028f));
-                strike.SetPosition(1,new Vector3(.012f,y+.001f,-.0028f));
-                strike.SetPosition(2,new Vector3(i==3?.145f:.111f,y+.008f,-.0028f));
-                strike.enabled=false;
-                strikes[i]=strike;
+                float y=.027f-i*.024f;
+                cardLines[i]=Print(CardEnglish[i],-.112f,y,.020f);
+                var check=Stroke(card,"Completed check",WorkshopMenuStyle.Ink(RedInk),.0038f,false);
+                check.positionCount=3;
+                check.SetPosition(0,new Vector3(-.147f,y+.001f,-.0032f));
+                check.SetPosition(1,new Vector3(-.141f,y-.007f,-.0032f));
+                check.SetPosition(2,new Vector3(-.126f,y+.011f,-.0032f));
+                check.enabled=false;
+                checks[i]=check;
             }
-            hoodNote=Label(card,"",new Vector3(0,.088f,-.0021f),.023f);
-            hoodNote.color=BlueInk;
-            handoverNote=Label(card,"Stations  /  Hand over",new Vector3(0,-.087f,-.0021f),.024f);
-            handoverNote.color=BlueInk;
-            handoverNote.gameObject.SetActive(false);
+            BuildCheckboxes(pressInk);
+            ticketFoot=Print("Repair order notice",-.145f,-.095f,.0135f);
             cardSound=card.gameObject.AddComponent<AudioSource>();
             cardSound.playOnAwake=false;
             cardSound.spatialBlend=1f;
@@ -195,244 +171,364 @@ namespace CarRepair
             cardSound.maxDistance=6f;
         }
 
-        void RefreshCardLanguage()
+        void BuildCheckboxes(Material ink)
         {
+            var vertices=new System.Collections.Generic.List<Vector3>();
+            var triangles=new System.Collections.Generic.List<int>();
+            const float stroke=.00075f;
+            Quad(-.145f,.04225f,.145f,.04375f);
             for(int i=0;i<cardLines.Length;i++)
             {
-                var text=cardLines[i];
-                if(!text) continue;
-                text.text=WorkshopLocale.Tr(CardEnglish[i],CardChinese[i]);
-                WorkshopLocale.Apply(text);
+                float y=.027f-i*.024f;
+                float left=-.146f, right=-.131f, bottom=y-.008f, top=y+.007f;
+                Quad(left-stroke,bottom-stroke,right+stroke,bottom+stroke);
+                Quad(left-stroke,top-stroke,right+stroke,top+stroke);
+                Quad(left-stroke,bottom+stroke,left+stroke,top-stroke);
+                Quad(right-stroke,bottom+stroke,right+stroke,top-stroke);
             }
-            hoodNote.text=WorkshopLocale.Tr("Engine work starts at the driver door.","发动机维修从驾驶门开始。");
-            handoverNote.text=WorkshopLocale.Tr("Stations  /  Hand over","到工具车交车");
-            WorkshopLocale.Apply(hoodNote);
-            WorkshopLocale.Apply(handoverNote);
+            cardCheckboxes=new Mesh {name="Work order form printing"};
+            cardCheckboxes.SetVertices(vertices);
+            cardCheckboxes.SetTriangles(triangles,0);
+            var print=Node(card,"Job checkboxes",Vector3.zero);
+            print.AddComponent<MeshFilter>().sharedMesh=cardCheckboxes;
+            var renderer=print.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial=ink;
+            renderer.shadowCastingMode=ShadowCastingMode.Off;
+            renderer.receiveShadows=false;
+
+            void Quad(float left,float bottom,float right,float top)
+            {
+                const float depth=-.0026f;
+                int first=vertices.Count;
+                vertices.Add(new Vector3(left,bottom,depth));
+                vertices.Add(new Vector3(left,top,depth));
+                vertices.Add(new Vector3(right,top,depth));
+                vertices.Add(new Vector3(right,bottom,depth));
+                triangles.Add(first);
+                triangles.Add(first+1);
+                triangles.Add(first+2);
+                triangles.Add(first);
+                triangles.Add(first+2);
+                triangles.Add(first+3);
+            }
         }
 
-        void BuildHoodPrompt()
+        void CardBox(string name,Vector3 at,Vector3 size,Color color)
         {
-            var marker=Node(transform,"First hood walkthrough",Vector3.zero).transform;
-            var panel=Box(marker,"Workshop instruction plate",Vector3.zero,new Vector3(.64f,.185f,.007f),BlueInk);
+            var item=Box(card,name,at,size,color);
+            item.GetComponent<Collider>().enabled=false;
+            var renderer=item.GetComponent<Renderer>();
+            renderer.shadowCastingMode=ShadowCastingMode.Off;
+            if(name=="Work order paper") renderer.sharedMaterial=WorkshopMenuStyle.Ink(color);
+        }
+
+        TextMeshPro Print(string title,float x,float y,float size,FontStyles style=FontStyles.Normal)
+        {
+            var text=Label(card,"",new Vector3(x,y,-.0035f),size);
+            text.name=title;
+            text.alignment=TextAlignmentOptions.MidlineLeft;
+            text.rectTransform.pivot=new Vector2(0,.5f);
+            text.color=((Color)WorkshopMenuStyle.InkDark).linear;
+            text.fontStyle=style;
+            WorkshopLocale.Apply(text);
+            return text;
+        }
+
+        void RefreshCardLanguage()
+        {
+            header.text=WorkshopLocale.Tr("ASHFORD MOTOR SERVICE   /   BAY 01","阿什福德汽车维修站  /  01 号工位");
+            ticketTitle.text=WorkshopLocale.Tr("Ashford 64 work order","Ashford 64 维修工单");
+            for(int i=0;i<cardLines.Length;i++) cardLines[i].text=WorkshopLocale.Tr(CardEnglish[i],CardChinese[i]);
+            RefreshFooter();
+        }
+
+        void RefreshFooter()
+        {
+            bool ready=job.Wash.Clean && job.Engine.Complete && job.Wiper.Complete;
+            ticketFoot.text=ready
+                ? WorkshopLocale.Tr("READY FOR HANDOVER","维修完成，可交车")
+                : WorkshopLocale.Tr("Repairs in any order","维修顺序不限");
+        }
+
+        void BuildServiceTag()
+        {
+            serviceTag=Node(transform,"Contextual service tag",Vector3.zero).transform;
+            var panel=Box(serviceTag,"Charcoal tag",Vector3.zero,new Vector3(TagWidth,TagHeight,.004f),WorkshopMenuStyle.Charcoal);
             panel.GetComponent<Collider>().enabled=false;
-            var plate=panel.GetComponent<Renderer>();
-            plate.shadowCastingMode=ShadowCastingMode.Off;
-            plate.receiveShadows=false;
-            hoodPrompt=Label(marker,"",new Vector3(0,.054f,-.005f),.050f);
-            hoodPrompt.color=new Color32(157,224,211,255);
-            hoodAction=Label(marker,"",new Vector3(0,0,-.005f),.039f);
-            hoodLocation=Label(marker,"",new Vector3(0,-.054f,-.005f),.033f);
-            hoodLocation.color=new Color32(255,207,147,255);
-            WorkshopLocale.Apply(hoodPrompt);
-            WorkshopLocale.Apply(hoodAction);
-            WorkshopLocale.Apply(hoodLocation);
-            hoodLeader=Stroke(marker,"Next grip pointer",lightInk,.006f,false);
-            hoodLeader.useWorldSpace=true;
-            hoodLeader.positionCount=3;
-            coolingPin=Stroke(marker,"Cooling fitting tip",lightInk,.0025f,false);
-            coolingPin.useWorldSpace=true;
-            coolingPin.positionCount=3;
-            coolingPin.enabled=false;
-            marker.gameObject.SetActive(false);
+            var renderer=panel.GetComponent<Renderer>();
+            renderer.shadowCastingMode=ShadowCastingMode.Off;
+            renderer.receiveShadows=false;
+            tagInk=new Material(Shader.Find("Universal Render Pipeline/Unlit")) {name="Service tag ink"};
+            tagInk.renderQueue=(int)RenderQueue.Transparent-10;
+            tagInk.SetFloat("_Surface",1f);
+            tagInk.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            tagInk.SetInt("_SrcBlend",(int)BlendMode.SrcAlpha);
+            tagInk.SetInt("_DstBlend",(int)BlendMode.OneMinusSrcAlpha);
+            tagInk.SetInt("_SrcBlendAlpha",(int)BlendMode.One);
+            tagInk.SetInt("_DstBlendAlpha",(int)BlendMode.OneMinusSrcAlpha);
+            tagInk.SetInt("_ZWrite",0);
+            renderer.sharedMaterial=tagInk;
+
+            tagText=Label(serviceTag,"",new Vector3(0,0,-.0038f),.034f);
+            tagText.name="Service action";
+            tagText.enableWordWrapping=true;
+            tagText.overflowMode=TextOverflowModes.Truncate;
+            tagText.enableAutoSizing=true;
+            tagText.fontSizeMin=3.35f;
+            tagText.fontSizeMax=4f;
+            tagText.rectTransform.sizeDelta=new Vector2(.335f,.073f)/tagText.transform.localScale.x;
+            WorkshopLocale.Apply(tagText);
+            pin=Stroke(serviceTag,"Contact marker",lightInk,.0024f,false);
+            pin.useWorldSpace=true;
+            pin.positionCount=3;
+            serviceTag.gameObject.SetActive(false);
         }
 
-        void UpdateHoodPrompt(bool working)
+        internal void Report(Transform anchor,string english,string chinese)
         {
-            var step=job.CurrentHoodStep;
-            var marker=hoodPrompt.transform.parent;
-            bool show=working && (shop.Tips || Time.unscaledTime<requestedUntil);
-            marker.gameObject.SetActive(show);
-            if(!show) { coolingDepth=.74f; return; }
+            feedbackTarget=anchor;
+            feedbackEnglish=english;
+            feedbackChinese=chinese;
+            feedbackUntil=Time.unscaledTime+2.25f;
+        }
 
+        internal void ClearFeedback(Transform anchor)
+        {
+            if(anchor==feedbackTarget) feedbackUntil=0;
+        }
+
+        enum Topic { None, Hood, Lamp, Filter, Cooling, Ratchet, Wiper, Wash, Cart, Feedback }
+        struct Cue
+        {
+            internal Topic Topic;
+            internal Transform Target;
+            internal string Copy;
+            internal float Score;
+            internal bool Compact;
+        }
+
+        void UpdateServiceTag(bool working)
+        {
             var head=shop.Player.Head;
-            var frame=job.Car.Frame;
-            var side=frame.forward;
-            Transform anchor;
-            string title, action, location;
+            var cue=working ? ChooseCue(head) : default;
+            bool same=cue.Topic==lastTopic && cue.Target==lastTarget;
+            if(!same) dwell=0;
+            lastTopic=cue.Topic;
+            lastTarget=cue.Target;
+            if(cue.Score>0) dwell+=Time.unscaledDeltaTime;
+            bool show=working && cue.Score>0 && (cue.Score>=2f || dwell>.23f);
+            opacity=working ? Mathf.MoveTowards(opacity,show?1f:0f,Time.unscaledDeltaTime*(show?8f:4f)) : 0;
+            serviceTag.gameObject.SetActive(opacity>.001f);
+            if(opacity<=.001f) return;
+
+            if(show)
+            {
+                displayed=cue;
+                if(cue.Topic==Topic.Lamp && !job.Engine.LampTested ||
+                   cue.Topic==Topic.Filter && !job.Engine.FilterFitted ||
+                   cue.Topic==Topic.Cooling && !job.Engine.RadiatorRefitted ||
+                   cue.Topic==Topic.Wiper && !job.Wiper.Complete)
+                    lastWorkTopic=cue.Topic;
+                tagText.text=cue.Copy;
+            }
+            PlaceTag(head,displayed);
+            var fill=(Color)WorkshopMenuStyle.Charcoal;
+            fill.a=.96f*opacity;
+            tagInk.color=fill;
+            var text=(Color)(displayed.Topic==Topic.Feedback ? WorkshopMenuStyle.Down : WorkshopMenuStyle.Paper);
+            text.a=opacity;
+            tagText.color=text;
+            pin.enabled=show && opacity>.65f && PointToTarget(head,displayed);
+        }
+
+        Cue ChooseCue(Transform head)
+        {
             var engine=job.Engine;
-            var coolingTarget=engine.CoolingTarget;
-            // Free-form repair: after operating the recovery valve, do not let the lamp
-            // or filter take over the instructions while the cooling circuit is apart.
-            bool cooling=job.HoodOpen && coolingTarget && (engine.CoolingInProgress ||
-                (engine.LampTested && engine.FilterFitted) ||
-                LookingAtCoolingValve(head,coolingTarget.position));
-            if(step!=FirstSedanJob.HoodStep.Done)
+            var wiper=job.Wiper;
+            bool requested=Time.unscaledTime<requestedUntil;
+            bool tips=shop.Tips || requested;
+            var best=new Cue();
+            void Offer(Topic topic,Transform target,string copy,float score,bool compact=false)
             {
-                anchor=step==FirstSedanJob.HoodStep.DriverDoor ? DriverDoorContact : job.HoodCue;
-                title=WorkshopLocale.Tr(HoodTitles[(int)step],HoodTitlesZh[(int)step]);
-                action=WorkshopLocale.Tr(HoodActions[(int)step],HoodActionsZh[(int)step]);
-                location=step==FirstSedanJob.HoodStep.DriverDoor
-                    ? WorkshopLocale.Tr("Left lamp out. Open hood.","左前灯不亮，先打开前盖检查。")
-                    : WorkshopLocale.Tr("Follow the marked grip","找指线末端标出的握点。");
-                if((int)step<=(int)FirstSedanJob.HoodStep.CabinRelease) side=-frame.right;
+                if(!target || string.IsNullOrEmpty(copy) || score<=best.Score) return;
+                best=new Cue {Topic=topic,Target=target,Copy=copy,Score=score,Compact=compact};
             }
-            else if(!job.HoodOpen && !engine.Complete)
+            float FocusPoint(Vector3 point,float limit,float alignment)
             {
-                anchor=job.HoodCue ? job.HoodCue : DriverDoorContact;
-                title=WorkshopLocale.Tr("REOPEN HOOD","重新打开前盖");
-                action=anchor==DriverDoorContact ? WorkshopLocale.Tr(HoodActions[0],HoodActionsZh[0]) :
-                    WorkshopLocale.Tr("Follow the same latch sequence.","按车内拉手、车头保险扣、抬盖的顺序操作。");
-                location=WorkshopLocale.Tr("Engine work is not finished.","发动机舱的工单还没做完。");
+                var offset=point-head.position;
+                float dot=Vector3.Dot(head.forward,offset.normalized);
+                return offset.sqrMagnitude<limit*limit && dot>alignment ? dot : 0;
             }
-            else if(!cooling && !engine.LampTested)
+            float Focus(Transform target,float limit=1.36f,float alignment=.89f) =>
+                target ? FocusPoint(target.position,limit,alignment) : 0;
+            float Near(Transform target,float range=.17f)
             {
-                anchor=engine.LampGuideTarget;
-                title=WorkshopLocale.Tr("LEFT HEADLAMP IS OUT","左前灯不亮");
-                action=engine.LampInstruction;
-                location=WorkshopLocale.Tr("Confirm the left lamp lights.","左前灯亮起后，这项才算完成。");
+                if(!target || (target.position-head.position).sqrMagnitude>1.65f*1.65f) return 0;
+                foreach(var hand in hands)
+                    if(shop.Player.HandOperational(hand.transform) &&
+                        (hand.transform.position-target.position).sqrMagnitude<range*range)
+                        return 1.7f;
+                return 0;
             }
-            else if(!cooling && !engine.FilterFitted)
+            // A centered, visible contact outranks passive proximity to another repair.
+            // Keep it below seated tools, held parts, and feedback, with the existing dwell.
+            float DirectContact(Transform target)
             {
-                anchor=engine.FilterGuideTarget;
-                title=WorkshopLocale.Tr("AIR FILTER IS DIRTY","空气滤芯积灰");
-                action=engine.FilterInstruction;
-                location=WorkshopLocale.Tr("Open the clips, swap the element, refit the lid.","开卡扣、换滤芯、扣回盖子。");
+                float focus=Focus(target,1.65f,.99f);
+                return focus>0 && ClearServiceContact(head,target.position) ? .9f+focus : 0;
             }
-            else if(cooling)
+            float RecallCooling(Transform target)
             {
-                anchor=coolingTarget;
-                title=WorkshopLocale.Tr("COOLING SYSTEM SERVICE","检修冷却系统");
-                action=engine.CoolingInstruction;
-                location=engine.CoolingNeedsRatchet
-                    ? shop.Player.RatchetHeld
-                        ? WorkshopLocale.Tr("Seat the socket, then rock your wrist.","套筒对准标记后，来回转手腕。")
-                        : WorkshopLocale.Tr("Get the ratchet from the tool cart.","去工具车拿棘轮扳手。")
-                    : WorkshopLocale.Tr("Follow the mark on the current part.","按当前部件的标记操作。");
-                if(engine.HoldingRadiator)
-                    location=WorkshopLocale.Tr("Follow the guide rails by the radiator.","沿散热器旁的导轨移动。");
-            }
-            else if(!job.Wiper.Complete)
-            {
-                anchor=job.Wiper.GuideTarget;
-                title=WorkshopLocale.Tr("WIPER LEAVES STREAKS","雨刷刮不干净");
-                action=job.Wiper.Instruction;
-                location=WorkshopLocale.Tr("Replace the blade and run one sweep.","更换雨刷片后做一次刮扫测试。");
-            }
-            else if(!job.Wash.Clean)
-            {
-                anchor=job.Wash.Hook;
-                title=WorkshopLocale.Tr("WASH THE SEDAN","清洗车身");
-                action=WorkshopLocale.Tr("Grip the gun. Hold trigger to spray.","侧握键拿水枪，按住扳机喷水。");
-                location=WorkshopLocale.Tr("Rinse both sides, front, rear and top.","冲洗车身两侧、前后和顶部。");
-            }
-            else
-            {
-                anchor=shop.TravelKey;
-                title=WorkshopLocale.Tr("REPAIR CHECKS PASSED","维修检查已通过");
-                action=WorkshopLocale.Tr("Use Hand over at the service cart.","到工具车按「交车」。");
-                location=WorkshopLocale.Tr("Lamp, filter, cooling, wiper and wash done.","前灯、滤芯、冷却系统、雨刷及清洗均已完成。");
-            }
-            if(!anchor) { marker.gameObject.SetActive(false); return; }
+                float direct=DirectContact(target);
+                if(direct>0 || !target || !(engine.ReleasedCoolingStayForGuide is Vector3 released)) return direct;
+                if((target.position-head.position).sqrMagnitude>=1.65f*1.65f) return 0;
 
-            var target=anchor.position;
-            if(cooling && job.HoodOpen)
-            {
-                ShowCoolingGuide(marker,head,target,title,action,location);
-                return;
+                // Help can continue from the stay just released. Keep a deliberate lamp gaze available.
+                float previous=FocusPoint(released,1.36f,.99f);
+                if(previous<=Focus(engine.LampSource,1.36f,.99f)) return 0;
+                return ClearServiceContact(head,released) && ClearServiceContact(head,target.position)
+                    ? .9f+previous : 0;
             }
-            coolingDepth=.74f;
-            coolingPin.enabled=false;
-            var look=Vector3.ProjectOnPlane(head.forward,Vector3.up);
-            look=look.sqrMagnitude<.01f ? frame.forward : look.normalized;
-            var offset=target-head.position;
-            var relative=Vector3.ProjectOnPlane(offset,Vector3.up);
-            var worldSpot=target+Vector3.up*.35f+side*.17f;
-            float aim=Vector3.Dot(look,relative.normalized);
-            bool far=offset.sqrMagnitude>(guideInView?1.95f:2.20f)*(guideInView?1.95f:2.20f);
-            guideInView=far || (relative.magnitude>.32f && aim<(guideInView?.86f:.72f)) ||
-                Time.unscaledTime<requestedUntil && offset.sqrMagnitude>1.10f*1.10f;
-            var at=worldSpot;
-            float guideScale=1f;
-            if(guideInView)
-            {
-                // In the opening pose the wash rack fills much of the lower view.
-                // Reserve clear space above it, and keep the sign in front of solid scenery.
-                var reach=look*.69f+Vector3.up*.17f;
-                float range=reach.magnitude;
-                if(Physics.Raycast(head.position,reach/range,out var obstruction,range,
-                    Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))
-                    range=Mathf.Max(.25f,obstruction.distance-.055f);
-                at=head.position+reach.normalized*range;
-                guideScale=.76f*range/.71f;
-            }
-            marker.localScale=Vector3.one*guideScale;
-            var facing=at-head.position;
-            if(facing.sqrMagnitude<.01f) facing=look;
-            marker.SetPositionAndRotation(at,Quaternion.LookRotation(facing));
+            float Local(Transform target) => Mathf.Max(Focus(target),Near(target));
+            float Holding(bool held) => held ? 3f : 0f;
+            float Highest(float a,float b,float c,float d) => Mathf.Max(Mathf.Max(a,b),Mathf.Max(c,d));
+            float Recall(Topic topic) => requested && lastWorkTopic==topic ? .55f : 0f;
 
-            if(guideInView && relative.magnitude>.5f && (aim<.95f || far))
+            if(Time.unscaledTime<feedbackUntil)
+                Offer(Topic.Feedback,feedbackTarget,WorkshopLocale.Tr(feedbackEnglish,feedbackChinese),2.9f);
+            if(!job.HoodOpen && tips)
             {
-                float heading=Vector3.SignedAngle(look,relative,Vector3.up);
-                location=(Mathf.Abs(heading)>28f ? heading>0 ?
-                    WorkshopLocale.Tr("Turn right", "向右转") : WorkshopLocale.Tr("Turn left", "向左转") :
-                    WorkshopLocale.Tr("Walk ahead", "往前走")) + "   /   " + location;
+                var step=job.HoodLatchStep;
+                var target=step==FirstSedanJob.HoodStep.DriverDoor ? DriverDoorContact : job.HoodCue;
+                var copy=WorkshopLocale.Tr(HoodActions[(int)step],HoodActionsZh[(int)step]);
+                if(step==FirstSedanJob.HoodStep.DriverDoor && Time.unscaledTime<forceCueUntil)
+                    copy=WorkshopLocale.Tr("Open driver's door. Pull hood lever.","开驾驶门，拉车内开盖杆");
+                Offer(Topic.Hood,target,copy,
+                    Mathf.Max(Local(target),Time.unscaledTime<forceCueUntil?2.8f:requested?.3f:0f));
             }
-            FitLine(hoodPrompt,title,.050f);
-            FitLine(hoodAction,action,.039f);
-            FitLine(hoodLocation,location,.033f);
-            hoodLeader.enabled=!guideInView;
-            if(guideInView) return;
-            hoodLeader.SetPosition(0,at-marker.up*.094f);
-            hoodLeader.SetPosition(1,target+side*.075f+Vector3.up*.09f);
-            hoodLeader.SetPosition(2,target+side*.023f);
+            if(job.HoodOpen)
+            {
+                var socket=engine.RatchetCueTarget;
+                // The fitted socket keeps the stroke arrow. The tag shrinks once it seats.
+                Offer(Topic.Ratchet,socket,engine.RatchetCue,4f,engine.RatchetCueSeated);
+                if(engine.LampJustRestored)
+                    Offer(Topic.Lamp,engine.Point("Left energized reflector"),
+                        WorkshopLocale.Tr("Left lamp works.","左前灯已恢复。"),2.6f,true);
+                else if(tips && !engine.LampTested)
+                    Offer(Topic.Lamp,engine.LampGuideTarget,engine.LampInstruction,
+                        Highest(Local(engine.LampGuideTarget),Local(engine.LampSource),Holding(engine.HoldingLamp),Recall(Topic.Lamp)));
+                if(engine.FilterJustFitted)
+                    Offer(Topic.Filter,engine.FilterGuideTarget,
+                        WorkshopLocale.Tr("Air filter fitted.","新空气滤芯已装好。"),2.5f,true);
+                else if(tips && !engine.FilterFitted)
+                {
+                    var filter=engine.FilterGuideTarget;
+                    Offer(Topic.Filter,filter,engine.FilterInstruction,
+                        Highest(Local(filter),Focus(engine.Point("Airbox seat")),Holding(engine.HoldingFilter),Recall(Topic.Filter)));
+                    if(engine.ClipNeedsRelease(0))
+                    {
+                        var clip=engine.Point("Left airbox clip");
+                        Offer(Topic.Filter,clip,engine.FilterInstruction,DirectContact(clip));
+                    }
+                    if(engine.ClipNeedsRelease(1))
+                    {
+                        var clip=engine.Point("Right airbox clip");
+                        Offer(Topic.Filter,clip,engine.FilterInstruction,DirectContact(clip));
+                    }
+                }
+                if(tips || engine.HoldingRadiator)
+                {
+                    var cooling=engine.CoolingTarget;
+                    var ratchet=engine.CoolingGuideNeedsRatchet ? shop.Player.RatchetTip.GetComponentInParent<WorkshopGrab>() : null;
+                    bool ratchetOnCart=ratchet && ratchet.transform.parent==engine.Point("Ratchet pickup tray");
+                    string instruction=ratchetOnCart
+                        ? WorkshopLocale.Tr("Take the ratchet from the cart.","到工具车拿棘轮扳手。") : engine.CoolingInstruction;
+                    float ongoing=requested && engine.CoolingInProgress
+                        ? Mathf.Max(.44f,RecallCooling(cooling)) : 0f;
+                    Offer(Topic.Cooling,cooling,instruction,
+                        Highest(Local(cooling),Holding(engine.HoldingRadiator),Recall(Topic.Cooling),ongoing));
+                }
+            }
+            var wiperTarget=wiper.GuideTarget;
+            if(tips || wiper.HoldingBlade || wiper.TestRunning)
+                Offer(Topic.Wiper,wiperTarget,wiper.Instruction,
+                    Highest(Local(wiperTarget),Focus(wiper.ServicePoint),Holding(wiper.HoldingBlade || wiper.TestRunning),
+                        wiper.Complete?0f:Recall(Topic.Wiper)),
+                    wiper.Complete);
+            if(tips && !job.Wash.Clean)
+                Offer(Topic.Wash,job.Wash.Hook,WorkshopLocale.Tr("Grip the gun. Hold trigger to spray.","拿起水枪，按住扳机喷水。"),
+                    Local(job.Wash.Hook));
+            if(requested && best.Score<1f)
+            {
+                if(best.Topic==Topic.None)
+                    return new Cue {Topic=Topic.Cart,Target=card,Score=2.3f,
+                        Copy=WorkshopLocale.Tr("See the work order on the cart.","查看工具车上的工单。")};
+                best.Score=2.4f;
+            }
+            return best;
         }
 
-        static bool LookingAtCoolingValve(Transform head,Vector3 target)
+        bool ClearServiceContact(Transform head,Vector3 target)
         {
-            var offset=target-head.position;
-            return offset.sqrMagnitude<1.35f*1.35f &&
-                Vector3.Dot(head.forward,offset.normalized)>.96f;
+            var delta=target-head.position;
+            // Check the baked contact surfaces, not the navigation box around the whole car.
+            bool backfaces=Physics.queriesHitBackfaces;
+            Physics.queriesHitBackfaces=true;
+            try
+            {
+                int count=Physics.RaycastNonAlloc(head.position,delta.normalized,cueOcclusionHits,
+                    Mathf.Max(0,delta.magnitude-.03f),WorkshopToolSurface.Mask,QueryTriggerInteraction.Ignore);
+                for(int i=0;i<count;i++)
+                    if(WorkshopToolSurface.Contains(cueOcclusionHits[i].collider)) return false;
+                return true;
+            }
+            finally { Physics.queriesHitBackfaces=backfaces; }
         }
 
-        void ShowCoolingGuide(Transform marker,Transform head,Vector3 target,string title,string action,string location)
+        void PlaceTag(Transform head,Cue cue)
         {
-            // No large panel or leader over the hood, even when the player leans in.
-            // Lock the text to the edge of the view; only a tiny pointing mark lives by the fitting.
             var camera=head.GetComponent<Camera>();
-            const float preferredDepth=.74f;
-            var targetOnScreen=camera.WorldToViewportPoint(target);
-            float x=targetOnScreen.z>0f && targetOnScreen.x<.38f ? .80f : .20f;
-            // A fixed 74 cm placement can end up behind nearby workshop geometry.
-            // Size in view space so pulling the plate forward does not cover the work.
-            float clearDepth=preferredDepth;
-            foreach(var sample in CoolingPlateSamples)
+            var target=camera.WorldToViewportPoint(cue.Target ? cue.Target.position : head.position+head.forward);
+            // A position at the upper edge opposite the contact leaves the grip and socket clear.
+            if(target.z<=0 || target.x>.52f) tagOnRight=false;
+            else if(target.x<.44f) tagOnRight=true;
+            if(target.y>.72f && target.y<.91f)
             {
-                var point=camera.ViewportToWorldPoint(new Vector3(x+sample.x,.82f+sample.y,preferredDepth));
+                float center=tagOnRight?.77f:.23f;
+                if(Mathf.Abs(center-target.x)<.23f) tagOnRight=!tagOnRight;
+            }
+            float x=tagOnRight?.77f:.23f, y=.83f;
+            const float preferred=.77f;
+            float halfWidth=cue.Compact?.12f:.175f;
+            float depth=preferred;
+            foreach(var corner in PlateSamples)
+            {
+                var point=camera.ViewportToWorldPoint(new Vector3(x+corner.x*halfWidth,y+corner.y*.048f,preferred));
                 var ray=point-head.position;
                 if(Physics.Raycast(head.position,ray.normalized,out var hit,ray.magnitude,
-                    Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))
-                    clearDepth=Mathf.Min(clearDepth,preferredDepth*hit.distance/ray.magnitude-.045f);
+                    Physics.DefaultRaycastLayers | WorkshopToolSurface.Mask,QueryTriggerInteraction.Ignore))
+                    depth=Mathf.Min(depth,preferred*hit.distance/ray.magnitude-.033f);
             }
-            clearDepth=Mathf.Max(camera.nearClipPlane+.08f,clearDepth);
-            coolingDepth=Mathf.Min(clearDepth,Mathf.MoveTowards(coolingDepth,clearDepth,Time.unscaledDeltaTime*.8f));
-            float depth=coolingDepth;
-            var at=camera.ViewportToWorldPoint(new Vector3(x,.82f,depth));
-            float width=Vector3.Distance(camera.ViewportToWorldPoint(new Vector3(0,.82f,depth)),
-                camera.ViewportToWorldPoint(new Vector3(1,.82f,depth)));
-            float height=Vector3.Distance(camera.ViewportToWorldPoint(new Vector3(x,0,depth)),
-                camera.ViewportToWorldPoint(new Vector3(x,1,depth)));
-            marker.localScale=Vector3.one*Mathf.Min(width*.32f/.64f,height*.145f/.185f);
-            marker.SetPositionAndRotation(at,head.rotation);
-            FitLine(hoodPrompt,title,.050f);
-            FitLine(hoodAction,action,.039f);
-            FitLine(hoodLocation,location,.033f);
-            hoodLeader.enabled=false;
-            coolingPin.enabled=!job.Engine.HoldingRadiator;
-            if(!coolingPin.enabled) return;
-            var tip=target+Vector3.up*.025f;
-            coolingPin.SetPosition(0,tip+Vector3.up*.032f-head.right*.017f);
-            coolingPin.SetPosition(1,tip);
-            coolingPin.SetPosition(2,tip+Vector3.up*.032f+head.right*.017f);
+            depth=Mathf.Max(camera.nearClipPlane+.08f,depth);
+            tagDepth=Mathf.Min(depth,Mathf.MoveTowards(tagDepth,depth,Time.unscaledDeltaTime*1.4f));
+            float width=Vector3.Distance(camera.ViewportToWorldPoint(new Vector3(0,y,tagDepth)),
+                camera.ViewportToWorldPoint(new Vector3(1,y,tagDepth)));
+            float height=Vector3.Distance(camera.ViewportToWorldPoint(new Vector3(x,0,tagDepth)),
+                camera.ViewportToWorldPoint(new Vector3(x,1,tagDepth)));
+            serviceTag.localScale=Vector3.one*Mathf.Min(width*halfWidth*2/TagWidth,height*.096f/TagHeight);
+            serviceTag.SetPositionAndRotation(camera.ViewportToWorldPoint(new Vector3(x,y,tagDepth)),head.rotation);
         }
 
-        static void FitLine(TextMeshPro label,string value,float nominal)
+        bool PointToTarget(Transform head,Cue cue)
         {
-            value=value ?? "";
-            if(label.text==value) return;
-            label.text=value;
-            float scale=nominal/.4f;
-            float width=label.GetPreferredValues(value).x*scale;
-            label.transform.localScale=Vector3.one*(scale*Mathf.Min(1f,.59f/Mathf.Max(.01f,width)));
+            if(!cue.Target || cue.Compact || cue.Topic==Topic.Feedback || cue.Topic==Topic.Cart) return false;
+            var delta=cue.Target.position-head.position;
+            if(delta.sqrMagnitude>1.4f*1.4f || Vector3.Dot(head.forward,delta.normalized)<.84f) return false;
+            var tip=cue.Target.position+Vector3.up*.029f;
+            pin.SetPosition(0,tip+Vector3.up*.022f-head.right*.011f);
+            pin.SetPosition(1,tip);
+            pin.SetPosition(2,tip+Vector3.up*.022f+head.right*.011f);
+            return true;
         }
 
         void BuildWarnings()
@@ -484,11 +580,12 @@ namespace CarRepair
                 door.WalkProxy.transform.SetLocalPositionAndRotation(pivot+spin*(center-pivot),spin);
                 door.WalkProxy.enabled=next>.10f;
             }
-            Mark(0,job.Wash.Clean);
-            Mark(1,job.Engine.LampTested);
-            Mark(2,job.Engine.FilterFitted);
-            Mark(3,job.Engine.RadiatorRefitted && job.Wiper.Complete && job.Engine.ShieldTight);
-            handoverNote.gameObject.SetActive(job.Wash.Clean && job.Engine.Complete && job.Wiper.Complete);
+            Mark(0,job.Engine.LampTested);
+            Mark(1,job.Engine.FilterFitted);
+            Mark(2,job.Engine.RadiatorRefitted && job.Engine.ShieldTight);
+            Mark(3,job.Wiper.Complete);
+            Mark(4,job.Wash.Clean);
+            RefreshFooter();
             warnings[0].SetActive(!job.Engine.LampTested);
             warnings[1].SetActive(!job.Engine.FilterFitted);
             warnings[2].SetActive(!job.Engine.RadiatorRefitted || !job.Engine.ShieldTight);
@@ -496,14 +593,14 @@ namespace CarRepair
 
             bool working=!shop.Paused && !shop.PanelOpen && !shop.Player.Suspended;
             for(int i=0;i<hands.Length;i++) UpdateHand(i,working);
-            UpdateHoodPrompt(working);
+            UpdateServiceTag(working);
             UpdateBeacon(working);
         }
 
         void Mark(int index,bool complete)
         {
-            if(complete==strikes[index].enabled) return;
-            strikes[index].enabled=complete;
+            if(complete==checks[index].enabled) return;
+            checks[index].enabled=complete;
             var audio=job.Car.GetComponent<PartAudio>();
             if(complete && audio && audio.complete) cardSound.PlayOneShot(audio.complete,.55f);
         }
@@ -515,9 +612,11 @@ namespace CarRepair
             Vector3 palm=hand.transform.position;
             if(working && shop.Player.HandOperational(hand.transform))
             {
-                if(job.HoodOpen && job.Engine.CarryingFilter(hand)) target=job.Engine.Point("Airbox seat");
+                if(job.HoodOpen) target=job.Engine.LampHandTarget(hand);
+                if(!target && job.HoodOpen) target=job.Engine.UsedFilterHandTarget(hand);
+                if(!target && job.HoodOpen && job.Engine.CarryingFilter(hand)) target=job.Engine.Point("Airbox seat");
                 else if(job.HoodOpen && shop.Player.RatchetHand==hand) target=job.Engine.CurrentNut;
-                else if(!hand.HoldsPart && !job.Engine.HandOccupied(hand)) target=NearTarget(palm);
+                else if(!target && !hand.HoldsPart && !job.Engine.HandOccupied(hand)) target=NearTarget(palm);
             }
             if(target && target!=lastNear[index] && !hand.HoldsPart && !job.Engine.HandOccupied(hand)) hand.Pulse(.08f,.035f);
             lastNear[index]=target;
@@ -554,14 +653,14 @@ namespace CarRepair
             {
                 if(job.Engine.ClipNeedsRelease(0)) Consider(job.Engine.Point("Left airbox clip"));
                 if(job.Engine.ClipNeedsRelease(1)) Consider(job.Engine.Point("Right airbox clip"));
-                if(!job.Engine.LampConnected) Consider(job.Car.Part("LampPlugLatch"));
+                if(job.Engine.LampSource) Consider(job.Engine.LampSource);
             }
             return nearest;
         }
 
         void UpdateBeacon(bool working)
         {
-            var target=job.HoodCue ? job.HoodCue : job.HoodOpen && !job.Engine.LampConnected ? job.Car.Part("LampPlugLatch") : null;
+            var target=job.HoodOpen ? null : job.HoodCue;
             if(target!=hidden) { hidden=target; stalled=0; }
             var head=shop.Player.Head;
             var delta=target ? target.position-head.position : Vector3.zero;
@@ -574,7 +673,7 @@ namespace CarRepair
             if(handNear) forceCueUntil=0;
             stalled=looking && !handNear ? stalled+Time.unscaledDeltaTime : 0;
             bool forced=working && target && !handNear && Time.unscaledTime<forceCueUntil;
-            bool show=forced || (looking && !handNear && stalled>=HintDelay && (!shop.Tips || job.CurrentHoodStep==FirstSedanJob.HoodStep.Done));
+            bool show=forced || (looking && !handNear && stalled>=HintDelay && shop.Tips);
             beacon.gameObject.SetActive(show);
             if(show)
             {
@@ -597,7 +696,8 @@ namespace CarRepair
             WorkshopLocale.Changed-=RefreshCardLanguage;
             if(card) Destroy(card.gameObject);
             if(lightInk) Destroy(lightInk);
-            if(strikeInk) Destroy(strikeInk);
+            if(tagInk) Destroy(tagInk);
+            if(cardCheckboxes) Destroy(cardCheckboxes);
         }
     }
 }

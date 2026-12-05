@@ -8,6 +8,17 @@ namespace CarRepair
     internal sealed class WorkshopGlove : MonoBehaviour
     {
         const int Cloth = 0, Rubber = 1, Stitch = 2;
+        // The wash handle needs a looser wrap below the trigger and an opposed thumb.
+        // XYZ is the curl at each joint. W is the mirrored knuckle splay.
+        static readonly Vector4[] WashGripAngles =
+        {
+            new Vector4(19,53,32,0),   // index
+            new Vector4(12,82,22,0),   // middle
+            new Vector4(3,69,64,-5),   // ring
+            new Vector4(14,47,17,3),   // little
+            new Vector4(0,6,19,36),    // thumb
+        };
+        static readonly Vector4 WashTriggerAngles = new Vector4(25,38,37,0);
         readonly List<Vector3> vertices = new List<Vector3>();
         readonly List<BoneWeight> weights = new List<BoneWeight>();
         readonly List<int>[] faces = { new List<int>(), new List<int>(), new List<int>() };
@@ -148,26 +159,31 @@ namespace CarRepair
                 }
             }
             if (!skin.enabled) return;
+            bool holdingWashGun = gripping && SprayGrip;
             for (int d = 0; d < Digits; ++d)
             {
                 bool thumb = d == 4;
+                var washAngles = d == 0 && SprayPull ? WashTriggerAngles : WashGripAngles[d];
                 for (int j = 0; j < Segments; ++j)
                 {
                     float degrees = 10 + j*5 + (thumb ? 0 : d*3);
                     if (pointing && d == 0) degrees = 2;
                     else if (pointing && d != 4) degrees = 45 + j*8;
+                    else if (holdingWashGun) degrees = washAngles[j];
                     else if (gripping)
                         degrees = pinch ? (d == 0 || thumb ? 34 + j*8 : 20 + j*7) : (thumb ? 32 + j*4 : 59 + j*7);
                     else if (thumb && thumbTouched || d == 0 && indexTouched) degrees += 12;
                     int joint=d*Segments+j;
                     bend[joint] = Mathf.MoveTowards(bend[joint], degrees, dt*630f);
-                    float opposition = thumb && gripping && j == 0 ? 36f * side : 0;
+                    float opposition = j != 0 ? 0 : holdingWashGun ? washAngles.w * side : thumb && gripping ? 36f * side : 0;
                     joints[joint].localRotation = rest[joint] * Quaternion.Euler(bend[joint],opposition,0);
                 }
             }
         }
 
         internal Transform Tool { get; set; }
+        internal bool SprayGrip { get; set; }
+        internal bool SprayPull { get; set; }
         // The fingers curl around a bar across the palm. Follow the resolved tool pose,
         // including its physical stops, without moving the tracked interactor.
         void LateUpdate() => AlignGrip();
@@ -181,8 +197,10 @@ namespace CarRepair
                 transform.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
                 return;
             }
-            var rotation = Tool.rotation * Quaternion.Euler(0,90f*side,0);
-            var gripCenter = new Vector3(0,-.032f,.040f);
+            // A wash handle is vertical: mirror the palm around the barrel axis,
+            // while the index finger reaches forward to the trigger.
+            var rotation = Tool.rotation * (SprayGrip ? Quaternion.Euler(0,0,-90f*side) : Quaternion.Euler(0,90f*side,0));
+            var gripCenter = SprayGrip ? new Vector3(0,-.041f,.034f) : new Vector3(0,-.032f,.040f);
             transform.SetPositionAndRotation(Tool.position - rotation*gripCenter,rotation);
         }
 

@@ -1,4 +1,5 @@
 using TMPro;
+using static CarRepair.WorkshopMenuStyle;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
@@ -14,55 +15,63 @@ namespace CarRepair
         public const string ScenePath="Assets/Scenes/Main Menu.unity";
         public const string WorkshopPath="Assets/Scenes/VR game.unity";
         Camera view;
-        Transform panel;
+        Transform panel, space;
         GameObject startKey, englishKey, chineseKey;
-        TextMeshPro garageLabel, titleLabel, subtitleLabel, startLabel, helpLabel, bayLabel, languageLabel;
-        Material coverMaterial;
-        static readonly Color32 Ink = new Color32(19,27,27,255), Rail = new Color32(48,62,60,255),
-            Paper = new Color32(242,231,205,255), Mist = new Color32(165,185,176,255),
-            Brass = new Color32(207,159,89,255), ButtonInk = new Color32(12,13,9,255);
+        TextMeshPro garageLabel, titleLabel, startLabel, helpLabel, englishLabel, chineseLabel;
+        GameObject englishMark, chineseMark;
         LineRenderer[] pointers;
-        readonly bool[] armed=new bool[2];
-        bool aligned, loading;
+        readonly bool[] armed=new bool[2], startArmed=new bool[2];
+        bool aligned, loading, ready;
+        float anchorEyeHeight;
+        UnityEngine.XR.InputDevice head;
+        const float PanelDistance=1.52f;
 
         void Start()
         {
             view=GetComponent<Camera>();
             view.clearFlags=CameraClearFlags.SolidColor;
-            view.backgroundColor=new Color32(12,18,18,255);
+            view.backgroundColor=new Color32(75,72,66,255);
             view.cullingMask=WorkshopMenuStyle.Mask;
             view.nearClipPlane=.03f;
+
             panel=new GameObject("Workshop entry").transform;
-            PlacePanel();
-            BuildFascia();
-            garageLabel=Caption(-.735f,.326f,.036f,Brass,TextAlignmentOptions.MidlineLeft);
-            titleLabel=Caption(-.741f,.173f,.110f,Paper,TextAlignmentOptions.MidlineLeft);
+            PlacePanel(transform.position,transform.rotation);
+
+            Box("Folded metal edge",new Vector3(-.737f,.025f,.026f),new Vector3(.865f,.724f,.026f),Rim);
+            Box("Shift sign",new Vector3(-.737f,.025f,.008f),new Vector3(.840f,.700f,.022f),Charcoal);
+            Box("BAY 01 stripe",new Vector3(-1.112f,.251f,-.009f),new Vector3(.010f,.096f,.006f),Amber);
+            Box("Language divider",new Vector3(-.739f,-.102f,-.010f),new Vector3(.692f,.002f,.004f),Rim);
+            garageLabel=Caption(-1.083f,.286f,.029f,Amber,.69f);
+            titleLabel=Caption(-1.083f,.176f,.076f,Paper,.69f);
             titleLabel.fontStyle=FontStyles.Bold;
-            subtitleLabel=Caption(-.735f,-.006f,.038f,Mist,TextAlignmentOptions.MidlineLeft);
 
-            startKey=Box("Start shift",new Vector3(-.461f,-.132f,0),new Vector3(.547f,.106f,.026f),Brass,true);
-            startLabel=Caption(-.675f,-.132f,.051f,ButtonInk,TextAlignmentOptions.MidlineLeft,-.018f);
+            startKey=Box("Start shift",new Vector3(-.739f,.011f,-.010f),new Vector3(.692f,.103f,.018f),Amber,true);
+            startLabel=Caption(-1.057f,.011f,.057f,InkDark,.63f,-.023f);
             startLabel.fontStyle=FontStyles.Bold;
-            Box("Brass switch upper lip",new Vector3(-.461f,-.083f,-.014f),new Vector3(.535f,.003f,.002f),new Color32(244,204,139,255));
-            Arrow(-.222f,-.132f,ButtonInk);
-            WorkshopProps.Button(startKey,StartShift);
-
-            languageLabel=Caption(-.735f,-.233f,.025f,Mist,TextAlignmentOptions.MidlineLeft);
-            englishKey=Box("English",new Vector3(-.605f,-.294f,0),new Vector3(.252f,.073f,.022f),Ink,true);
-            chineseKey=Box("Chinese",new Vector3(-.334f,-.294f,0),new Vector3(.252f,.073f,.022f),Ink,true);
+            startLabel.fontWeight=FontWeight.Black;
+            WorkshopProps.Button(startKey,StartShift).Style(startLabel,null,true,false);
+            englishKey=Box("English",new Vector3(-.918f,-.179f,-.011f),new Vector3(.333f,.079f,.016f),Inset,true);
+            chineseKey=Box("Chinese",new Vector3(-.561f,-.179f,-.011f),new Vector3(.333f,.079f,.016f),Inset,true);
+            englishLabel=Caption(-1.043f,-.179f,.038f,Paper,.23f,-.023f);
+            chineseLabel=Caption(-.685f,-.179f,.038f,Paper,.23f,-.023f);
+            englishLabel.text="English";
+            chineseLabel.text="简体中文";
+            englishMark=LanguageMark(-.802f);
+            chineseMark=LanguageMark(-.444f);
             WorkshopProps.Button(englishKey,()=>WorkshopLocale.SetChinese(false));
             WorkshopProps.Button(chineseKey,()=>WorkshopLocale.SetChinese(true));
-            Caption(-.605f,-.294f,.036f,Paper,z:-.016f).text="English";
-            Caption(-.334f,-.294f,.036f,Paper,z:-.016f).text="简体中文";
-            helpLabel=Caption(-.735f,-.381f,.027f,Mist,TextAlignmentOptions.MidlineLeft);
-            bayLabel=Caption(.028f,-.349f,.032f,Mist,TextAlignmentOptions.MidlineLeft,-.025f);
-            Caption(.730f,-.349f,.043f,Paper,TextAlignmentOptions.MidlineRight,-.025f).text="ASHFORD 64";
+            helpLabel=Caption(-1.083f,-.267f,.034f,Paper,.69f);
             WorkshopLocale.Changed+=RefreshText;
             RefreshText();
-            pointers=new[]{WorkshopMenuStyle.NewRay(null,WorkshopMenuStyle.Mint),
-                WorkshopMenuStyle.NewRay(null,new Color32(255,192,105,255))};
+            pointers=new[]{WorkshopMenuStyle.NewRay(null,Paper),WorkshopMenuStyle.NewRay(null,Amber)};
             WorkshopMenuStyle.MarkLayer(panel);
+            panel.gameObject.SetActive(false);
+            SceneManager.sceneLoaded+=PreviewLoaded;
+            SceneManager.LoadSceneAsync(WorkshopPath,LoadSceneMode.Additive);
         }
+
+        GameObject LanguageMark(float x) => Box("Current language",new Vector3(x,-.179f,-.024f),
+            new Vector3(.014f,.014f,.003f),Down);
 
         GameObject Box(string name,Vector3 at,Vector3 size,Color color,bool interactive=false)
         {
@@ -72,152 +81,218 @@ namespace CarRepair
             return box;
         }
 
-        void BuildFascia()
+        void PreviewLoaded(Scene scene,LoadSceneMode mode)
         {
-            Box("Rolled steel enclosure",new Vector3(0,0,.045f),new Vector3(1.64f,.88f,.055f),Rail);
-            Box("Deep enamel face",new Vector3(0,0,.018f),new Vector3(1.609f,.847f,.017f),Ink);
-            Box("Service index rule",new Vector3(-.465f,.289f,-.007f),new Vector3(.54f,.003f,.002f),Rail);
-            Box("Archive label line",new Vector3(.379f,-.304f,-.024f),new Vector3(.728f,.003f,.002f),Rail);
-            Box("Workshop brass tag",new Vector3(-.733f,.387f,-.012f),new Vector3(.083f,.006f,.002f),Brass);
-            foreach(float x in new[]{-.783f,.783f})
-                foreach(float y in new[]{-.407f,.407f})
-                    Box("Recess fastener",new Vector3(x,y,-.006f),new Vector3(.009f,.009f,.003f),Rail);
+            if(scene.path!=WorkshopPath || mode!=LoadSceneMode.Additive) return;
+            SceneManager.sceneLoaded-=PreviewLoaded;
+            GameObject shell=null;
+            foreach(var root in scene.GetRootGameObjects())
+            {
+                if(root.name=="ShopRoot") shell=root;
+                if(root.name=="ShopRoot" || root.name=="ShopGrade" || root.name=="ShopReflection" || !root.activeSelf) continue;
+                root.SetActive(false);
+            }
 
-            var cover=Resources.Load<Texture2D>("WorkshopMenuCover");
-            if(!cover) return;
-            var photo=GameObject.CreatePrimitive(PrimitiveType.Quad);
-            photo.name="Ashford service bay photograph";
-            photo.transform.SetParent(panel,false);
-            photo.transform.localPosition=new Vector3(.217f,.052f,-.011f);
-            photo.transform.localScale=new Vector3(1.15f,.735f,1);
-            photo.GetComponent<Collider>().enabled=false;
-            var renderer=photo.GetComponent<MeshRenderer>();
-            renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
-            renderer.receiveShadows=false;
-            coverMaterial=new Material(Resources.Load<Shader>("WorkshopMenuCoverFade")) { name="Service bay cover" };
-            coverMaterial.mainTexture=cover;
-            coverMaterial.color=new Color32(227,219,193,255);
-            float crop=Mathf.Min(1f,(1.15f/.735f)/(cover.width/(float)cover.height));
-            coverMaterial.mainTextureScale=new Vector2(crop,1);
-            coverMaterial.mainTextureOffset=new Vector2((1-crop)*.52f,0);
-            renderer.sharedMaterial=coverMaterial;
+            var car=shell ? shell.GetComponentInChildren<AshfordServiceCar>() : null;
+            if(!car)
+            {
+                Debug.LogError("The workshop preview could not find the parked Ashford.");
+                return;
+            }
+
+            // Keep the parked car clear in the preview. Start loads a fresh gameplay scene.
+            var bay=shell.transform.Find("05_Props/CarBay");
+            if(bay)
+            {
+                HideWorkshopFixture(bay.Find("Repair parts cart"),false);
+                HideWorkshopFixture(bay.Find("VehicleLift"),true);
+            }
+            SceneManager.SetActiveScene(scene);
+            space=new GameObject("Menu tracking space").transform;
+            SceneManager.MoveGameObjectToScene(space.gameObject,gameObject.scene);
+            Vector3 position=car.Point(new Vector3(1.45f,0,5.48f));
+            position.y=0;
+            var forward=Quaternion.AngleAxis(4f,Vector3.up)*-car.Frame.forward;
+            space.SetPositionAndRotation(position,Quaternion.LookRotation(forward,Vector3.up));
+            transform.SetParent(space,false);
+            transform.localPosition=new Vector3(0,1.52f,0);
+            transform.localRotation=Quaternion.identity;
+            PlacePanel(transform.position,transform.rotation);
+            panel.gameObject.SetActive(true);
+            RefreshText();
+            view.cullingMask=~0;
+            ready=true;
         }
 
-        void Arrow(float x,float y,Color color)
+        void HideWorkshopFixture(Transform fixture,bool retainTracks)
         {
-            var a=Box("Entry arrow upper",new Vector3(x,y+.008f,-.017f),new Vector3(.027f,.0035f,.002f),color);
-            a.transform.localRotation=Quaternion.Euler(0,0,-38);
-            var b=Box("Entry arrow lower",new Vector3(x,y-.008f,-.017f),new Vector3(.027f,.0035f,.002f),color);
-            b.transform.localRotation=Quaternion.Euler(0,0,38);
+            if(!fixture) return;
+            foreach(var renderer in fixture.GetComponentsInChildren<Renderer>())
+            {
+                if(!renderer.enabled || retainTracks && FirstSedanJob.IsWheelTrack(renderer.name)) continue;
+                renderer.enabled=false;
+            }
         }
 
-        TextMeshPro Caption(float x,float y,float size,Color color,
-            TextAlignmentOptions alignment=TextAlignmentOptions.Center,float z=-.015f)
+        TextMeshPro Caption(float x,float y,float size,Color color,float width,float z=-.013f)
         {
             var label=WorkshopProps.Label(panel,"",new Vector3(x,y,z),size);
             label.color=color;
-            label.alignment=alignment;
-            if(alignment==TextAlignmentOptions.MidlineLeft) label.rectTransform.pivot=new Vector2(0,.5f);
-            if(alignment==TextAlignmentOptions.MidlineRight) label.rectTransform.pivot=new Vector2(1,.5f);
-            label.rectTransform.sizeDelta=new Vector2(7f,2.2f);
-            label.lineSpacing=-10;
+            label.alignment=TextAlignmentOptions.MidlineLeft;
+            label.rectTransform.pivot=new Vector2(0,.5f);
+            label.rectTransform.sizeDelta=new Vector2(width/label.transform.localScale.x,1f);
+            label.enableAutoSizing=true;
+            label.fontSizeMin=3.1f;
+            label.fontSizeMax=4f;
+            label.overflowMode=TextOverflowModes.Truncate;
             WorkshopLocale.Apply(label);
             return label;
         }
 
         void RefreshText()
         {
-            garageLabel.text=WorkshopLocale.Tr("ASHFORD / MOTOR SERVICE","阿什福德汽车维修站");
-            titleLabel.text=WorkshopLocale.Tr("Workshop\nShift","汽修\n车间");
-            subtitleLabel.text=WorkshopLocale.Tr("Wash • inspect • repair","清洗 / 检查 / 维修");
+            var han=WorkshopLocale.ChineseFont;
+            var font=WorkshopLocale.Chinese && han ? han : TMP_Settings.defaultFontAsset;
+            if(font && garageLabel.font!=font)
+                garageLabel.font=titleLabel.font=startLabel.font=helpLabel.font=font;
+            if(han && chineseLabel.font!=han) chineseLabel.font=han;
+            garageLabel.text=WorkshopLocale.Tr("ASHFORD MOTOR SERVICE  /  EST. 1984","阿什福德汽车维修站  /  创于 1984");
+            titleLabel.text=WorkshopLocale.Tr("Workshop Shift","汽修车间");
             startLabel.text=WorkshopLocale.Tr("Enter workshop","开始维修");
-            helpLabel.text=WorkshopLocale.Tr("Aim + trigger   /   Enter or click","手柄指向并扣扳机 / 回车或点击");
-            languageLabel.text=WorkshopLocale.Tr("LANGUAGE","界面语言");
-            WorkshopMenuStyle.Paint(englishKey,LanguageColour(false,!WorkshopLocale.Chinese));
-            WorkshopMenuStyle.Paint(chineseKey,LanguageColour(false,WorkshopLocale.Chinese));
-            bayLabel.text=WorkshopLocale.Tr("SERVICE BAY 01","01 / 维修工位");
+            helpLabel.text=WorkshopLocale.Tr("A / X  or  point + trigger","按 A / X 或瞄准后扣扳机");
+            englishKey.GetComponent<WorkshopPushButton>().Style(englishLabel,englishMark,false,!WorkshopLocale.Chinese);
+            chineseKey.GetComponent<WorkshopPushButton>().Style(chineseLabel,chineseMark,false,WorkshopLocale.Chinese);
         }
-
-        static Color LanguageColour(bool hovered,bool selected) => hovered ? new Color32(78,106,98,255) :
-            selected ? new Color32(51,77,68,255) : new Color32(31,43,41,255);
 
         void OnDestroy()
         {
             WorkshopLocale.Changed-=RefreshText;
-            if(coverMaterial) Destroy(coverMaterial);
+            SceneManager.sceneLoaded-=PreviewLoaded;
         }
 
-        void PlacePanel()
+        void PlacePanel(Vector3 eye,Quaternion rotation)
         {
-            var forward=Vector3.ProjectOnPlane(transform.forward,Vector3.up).normalized;
-            if(forward.sqrMagnitude<.5f) forward=Vector3.forward;
-            panel.SetPositionAndRotation(transform.position+forward*1.52f-Vector3.up*.025f,
-                Quaternion.LookRotation(forward,Vector3.up));
+            var forward=Vector3.ProjectOnPlane(rotation*Vector3.forward,Vector3.up);
+            if(forward.sqrMagnitude<.02f)
+                forward=Vector3.Cross(rotation*Vector3.right,Vector3.up);
+            if(forward.sqrMagnitude<.02f) forward=Vector3.forward;
+            forward.Normalize();
+            panel.SetPositionAndRotation(eye+forward*PanelDistance,Quaternion.LookRotation(forward,Vector3.up));
+            anchorEyeHeight=eye.y;
+        }
+
+        void UpdateMenuAnchor(Vector3 eye,Quaternion rotation)
+        {
+            if(!aligned)
+            {
+                aligned=true;
+                PlacePanel(eye,rotation);
+                Physics.SyncTransforms();
+                return;
+            }
+            // Stay world-locked while looking around or making small movements. If the
+            // player sits or stands after tracking begins, shift height, not pitch or yaw.
+            if(Mathf.Abs(eye.y-anchorEyeHeight)<.18f) return;
+            var position=panel.position;
+            position.y=Mathf.Lerp(position.y,eye.y,1f-Mathf.Exp(-10f*Time.unscaledDeltaTime));
+            panel.position=position;
+            Physics.SyncTransforms();
         }
 
         void ApplyHeadPose()
         {
-            var head=InputDevices.GetDeviceAtXRNode(XRNode.Head);
-            if(!head.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyePosition,out var at) ||
-                !head.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyeRotation,out var rotation)) return;
-            transform.SetPositionAndRotation(at,rotation);
-            if(!aligned) { aligned=true; PlacePanel(); Physics.SyncTransforms(); }
+            if(!head.isValid) head=InputDevices.GetDeviceAtXRNode(XRNode.Head);
+            Vector3 at=default;
+            Quaternion rotation=default;
+            bool hasPose=head.isValid &&
+                (!head.TryGetFeatureValue(UnityEngine.XR.CommonUsages.isTracked,out bool tracked) || tracked) &&
+                head.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyePosition,out at) &&
+                head.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyeRotation,out rotation);
+            if(!hasPose)
+            {
+                // Match the gameplay rig's Input System HMD tracking when the
+                // XR runtime does not populate the legacy centre-eye features.
+                var hmd=InputSystem.GetDevice<UnityEngine.InputSystem.XR.XRHMD>();
+                if(hmd==null || !hmd.isTracked.isPressed || (hmd.trackingState.ReadValue()&3)!=3) return;
+                at=hmd.centerEyePosition.ReadValue();
+                rotation=hmd.centerEyeRotation.ReadValue();
+                if(Quaternion.Dot(rotation,rotation)<.9f)
+                {
+                    at=hmd.devicePosition.ReadValue();
+                    rotation=hmd.deviceRotation.ReadValue();
+                }
+            }
+            if(Quaternion.Dot(rotation,rotation)<.9f) return;
+            if(!space) return;
+            // Eye-origin runtimes report a centre-eye height near zero on the first frame.
+            if(!aligned && at.y<.65f) space.position+=Vector3.up*(1.52f-at.y);
+            transform.SetLocalPositionAndRotation(at,rotation);
+            UpdateMenuAnchor(transform.position,transform.rotation);
         }
 
         void Update()
         {
-            if(loading) return;
+            if(loading || !ready) return;
             ApplyHeadPose();
+            float halfWidth=PanelDistance*Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f)*view.aspect;
+            panel.localScale=Vector3.one*Mathf.Clamp(halfWidth/1.30f,.58f,1);
             if(Keyboard.current?.enterKey.wasPressedThisFrame ?? false) { StartShift(); return; }
-            var left=Point(0,XRController.leftHand);
-            var right=Point(1,XRController.rightHand);
-            GameObject mouseHover=null;
-            if(Mouse.current!=null)
-            {
-                var aim=view.ScreenPointToRay(Mouse.current.position.ReadValue());
-                if(WorkshopMenuStyle.Pick(aim,out var button,out _))
-                {
-                    mouseHover=button.gameObject;
-                    if(Mouse.current.leftButton.wasPressedThisFrame) button.Pressed?.Invoke();
-                }
-            }
-            bool Hover(GameObject key) => left==key || right==key || mouseHover==key;
-            WorkshopMenuStyle.Paint(startKey,Hover(startKey) ? new Color32(239,194,123,255) : Brass);
-            WorkshopMenuStyle.Paint(englishKey,LanguageColour(Hover(englishKey),!WorkshopLocale.Chinese));
-            WorkshopMenuStyle.Paint(chineseKey,LanguageColour(Hover(chineseKey), WorkshopLocale.Chinese));
+            Point(0,XRController.leftHand);
+            Point(1,XRController.rightHand);
+            if(Mouse.current==null) return;
+            var aim=view.ScreenPointToRay(Mouse.current.position.ReadValue());
+            if(!WorkshopMenuStyle.Pick(aim,out var button,out _)) return;
+            button.PointAt(Mouse.current.leftButton.isPressed);
+            if(Mouse.current.leftButton.wasPressedThisFrame) button.Pressed?.Invoke();
         }
 
-        GameObject Point(int index,XRController controller)
+        void Point(int index,XRController controller)
         {
             var ray=pointers[index];
-            if(controller==null || !controller.isTracked.isPressed || (controller.trackingState.ReadValue()&3)!=3)
-            { ray.enabled=false; armed[index]=false; return null; }
+            if(controller==null)
+            {
+                WorkshopMenuStyle.HideRay(ray);
+                armed[index]=startArmed[index]=false;
+                return;
+            }
+            bool start=controller.TryGetChildControl<ButtonControl>("primaryButton")?.isPressed ?? false;
+            if(!start) startArmed[index]=true;
+            else if(startArmed[index]) { startArmed[index]=false; StartShift(); return; }
+            if(!controller.isTracked.isPressed || (controller.trackingState.ReadValue()&3)!=3)
+            {
+                WorkshopMenuStyle.HideRay(ray);
+                armed[index]=false;
+                return;
+            }
             var at=controller.TryGetChildControl<Vector3Control>("pointerPosition");
             var pose=controller.TryGetChildControl<QuaternionControl>("pointerRotation");
             var rotation=pose?.ReadValue() ?? Quaternion.identity;
             bool hasAim=at!=null && pose!=null && Quaternion.Dot(rotation,rotation)>.9f;
-            var aim=new Ray(hasAim ? at.ReadValue() : controller.devicePosition.ReadValue(),
-                (hasAim ? rotation : controller.deviceRotation.ReadValue())*Vector3.forward);
+            var rayPosition=hasAim ? at.ReadValue() : controller.devicePosition.ReadValue();
+            var rayRotation=hasAim ? rotation : controller.deviceRotation.ReadValue();
+            var aim=new Ray(space ? space.TransformPoint(rayPosition) : rayPosition,
+                (space ? space.rotation*rayRotation : rayRotation)*Vector3.forward);
             bool hit=WorkshopMenuStyle.Pick(aim,out var button,out var end);
             WorkshopMenuStyle.DrawRay(ray,aim,end,hit);
             var trigger=controller.TryGetChildControl<AxisControl>("trigger");
             var click=controller.TryGetChildControl<ButtonControl>("triggerPressed") ??
                 controller.TryGetChildControl<ButtonControl>("triggerButton");
             bool pressed=(click?.isPressed ?? false) || (trigger?.ReadValue() ?? 0)>.65f;
+            if(hit) button.PointAt(pressed);
             if(!pressed) armed[index]=true;
             else if(armed[index])
             {
                 armed[index]=false;
                 if(hit) button.Pressed?.Invoke();
             }
-            return hit ? button.gameObject : null;
         }
 
         public void StartShift()
         {
-            if(loading) return;
+            if(loading || !ready) return;
             loading=true;
             Time.timeScale=1f;
+            foreach(var pointer in pointers) WorkshopMenuStyle.HideRay(pointer);
             SceneManager.LoadSceneAsync(WorkshopPath,LoadSceneMode.Single);
         }
     }

@@ -57,6 +57,25 @@ namespace CarRepair.Editor
                 yield return Send(origin-q*finger,q,grip);
             }
 
+            internal IEnumerator Glide(Vector3 to,Quaternion q,bool grip=false,bool trigger=false,int frames=24)
+            {
+                Vector3 from=wrist; Quaternion start=rotation;
+                for(int i=1;i<=frames;i++)
+                {
+                    float t=Mathf.SmoothStep(0,1,i/(float)frames);
+                    wrist=Vector3.Lerp(from,to,t); rotation=Quaternion.Slerp(start,q,t);
+                    var state=new XRSimulatedControllerState
+                    {
+                        isTracked=true,trackingState=3,devicePosition=space.InverseTransformPoint(wrist),
+                        deviceRotation=Quaternion.Inverse(space.rotation)*rotation,
+                        trigger=trigger?1f:0f,grip=grip?1f:0f,
+                        buttons=(ushort)(grip?(1<<(int)ControllerButton.GripButton):0)
+                    };
+                    InputSystem.QueueStateEvent(controller,state);
+                    yield return null;
+                }
+            }
+
             internal IEnumerator Click(string name)
             {
                 yield return Aim(service.Point(name).position);
@@ -90,6 +109,58 @@ namespace CarRepair.Editor
                 }
                 yield return Send(wrist,q);
                 Need(!service.BusyHands,"Direct release did not finish "+name);
+            }
+
+            internal IEnumerator RefusePart(Transform part,Vector3 move)
+            {
+                var at=part.position;
+                var hand=at+Vector3.up*.020f;
+                var q=Quaternion.LookRotation(Vector3.up,Vector3.forward);
+                yield return Send(hand,q);
+                yield return Send(hand,q,trigger:true);
+                yield return Send(hand,q);
+                yield return Send(hand,q,grip:true);
+                yield return Send(hand+move,q,grip:true);
+                Need(!service.BusyHands && Vector3.Distance(part.position,at)<.003f,
+                    "Picked up an unavailable part: "+part.name);
+                yield return Send(wrist,q);
+            }
+
+            internal IEnumerator FitBulb(Transform spare,Transform seat,bool aligned,Func<string,IEnumerator> observe)
+            {
+                var exit=spare.position;
+                var q=Quaternion.LookRotation(Vector3.up,Vector3.forward);
+                var at=exit+Vector3.up*.025f;
+                yield return Send(at,q);
+                yield return Send(at,q,grip:true);
+                Need(service.BusyHands,"The replacement did not follow the grip.");
+                yield return Send(at+Vector3.up*.18f,q,grip:true);
+                if(observe!=null) yield return observe("carrying-new");
+                if(aligned) yield return Send(seat.position+Vector3.up*.105f,q,grip:true);
+                else yield return Send(seat.position-Vector3.up*.060f,q,grip:true);
+                yield return Send(seat.position+Vector3.up*.025f,q,grip:true);
+                if(observe!=null && aligned) yield return observe("new-aligned");
+                Need(!service.LampTested,"A held carrier prematurely restored the lamp.");
+                yield return Send(wrist,q);
+                Need(Vector3.Distance(spare.position,aligned?seat.position:exit)<.003f,
+                    aligned ? "Correct carrier failed to seat" : "Carrier entered the keyed opening from below");
+            }
+
+            internal IEnumerator WorkLampRetainer(Transform fastener,bool loosen,Func<string,IEnumerator> observe)
+            {
+                var clamp=fastener.Find("Swing clamp");
+                var before=clamp.localRotation;
+                yield return TakeRatchet();
+                yield return Send(wrist+Vector3.up*.28f,rotation,grip:true,seconds:.24f);
+                if(observe!=null) yield return observe("ratchet-held");
+                yield return SocketAt(fastener);
+                Need(service.BusyHands,"The ratchet approached the lamp screw but never seated.");
+                yield return Send(wrist,rotation,true,true);
+                Need(Quaternion.Angle(before,clamp.localRotation)<1f,"Trigger alone moved the lamp retainer.");
+                if(observe!=null) yield return observe(loosen?"loosening":"tightening");
+                yield return SwingSocket(fastener.position,rotation,loosen);
+                Need(Quaternion.Angle(before,clamp.localRotation)>60f,"Seated short swing did not turn the lamp retainer.");
+                yield return Send(wrist,rotation);
             }
 
             internal IEnumerator RaySeatPlug()
@@ -131,7 +202,7 @@ namespace CarRepair.Editor
                 Need(false,"No normal seated ray acquired the lamp plug."+diagnostics);
             }
 
-            internal IEnumerator LiftByHand(Transform part)
+            internal IEnumerator LiftByHand(Transform part,Transform rest)
             {
                 // Point away from the part so only the near-grip path can acquire it.
                 var start=part.position;
@@ -140,8 +211,25 @@ namespace CarRepair.Editor
                 yield return Send(hand,away);
                 yield return Send(hand,away,grip:true);
                 yield return Send(hand+Vector3.up*.105f,away,grip:true);
-                Need(part.position.y-start.y>.065f,"Direct grip did not lift the filter.");
+                // The extraction rail now stops at 0.065 m, then the part is free to follow the hand.
+                Need(part.position.y-start.y>.060f,"Direct grip did not lift the filter.");
+                if(rest!=null) yield return Send(rest.position+Vector3.up*(.025f+.05f),away,grip:true);
                 yield return Send(wrist,rotation);
+            }
+
+            internal IEnumerator DirectCarryTo(string name,Vector3 lift,Transform rest)
+            {
+                var target=service.Point(name);
+                var start=target.position;
+                var q=Quaternion.LookRotation(Vector3.up,Vector3.forward);
+                var p=start+Vector3.up*.018f;
+                yield return Send(p,q);
+                yield return Send(p,q,grip:true);
+                Need(service.BusyHands,"Direct grip did not acquire "+name+" at "+start.ToString("F3"));
+                yield return Send(p+lift,q,grip:true);
+                yield return Send(rest.position+Vector3.up*(.018f+.04f),q,grip:true);
+                yield return Send(wrist,q);
+                Need(!service.BusyHands,"Direct release did not finish "+name);
             }
 
             internal IEnumerator Touch(Transform target)
@@ -426,6 +514,7 @@ namespace CarRepair.Editor
                 WorkshopShiftSceneAudit.Render("front-fault.png",frontEye,lampCenter,56);
                 Vector3 sideEye = head.position + head.right * .17f;
                 WorkshopShiftSceneAudit.Render("engine-side-lean.png",sideEye,workCenter,68);
+                yield return ReplaceBulb(r,l,service,null);
                 var plug=service.Point("Headlamp plug");
                 var socket=service.Point("Headlamp socket");
                 Vector3 loose=plug.position;
@@ -457,7 +546,10 @@ namespace CarRepair.Editor
                 WorkshopShiftSceneAudit.Render("engine-used-filter.png",head.position,workCenter,68);
                 WorkshopShiftSceneAudit.Render("engine-used-filter-detail.png",head.position,service.Point("Airbox seat").position,32);
                 var used=service.Point("Used air filter");
-                yield return r.LiftByHand(used);
+                var seatPoint=service.Point("Airbox seat");
+                yield return r.LiftByHand(used,null);
+                Need(Vector3.Distance(used.position,seatPoint.position)<.003f,"A dirty filter dropped outside the used tray must return to the airbox.");
+                yield return r.LiftByHand(used,service.Point("Used filter rest"));
                 var fresh=service.Point("New air filter");
                 var seat=service.Point("Airbox seat");
                 Need(Vector3.Distance(used.position,seat.position)>.09f,"Used filter stayed in the box.");
@@ -466,7 +558,14 @@ namespace CarRepair.Editor
                 Need(Vector3.Distance(fresh.position,home)<.003f,"Paused spare did not restore its shelf pose.");
                 yield return r.DirectDrag("New air filter",Vector3.up*.15f);
                 Need(Vector3.Distance(fresh.position,home)<.004f,"A dropped clean filter did not return to its shelf.");
-                yield return r.DirectDrag("New air filter",seat.position-fresh.position);
+                var filterGrip=home+Vector3.up*.018f;
+                var filterWrist=Quaternion.LookRotation(Vector3.up,Vector3.forward);
+                var aboveSeat=seat.position+Vector3.up*.12f;
+                yield return r.Send(filterGrip,filterWrist);
+                yield return r.Send(filterGrip,filterWrist,true);
+                yield return r.Send(aboveSeat,filterWrist,true);
+                yield return r.Send(seat.position+Vector3.up*.018f,filterWrist,true);
+                yield return r.Send(r.wrist,filterWrist);
                 Need(!service.FilterFitted,"Open airbox counted as complete.");
                 yield return LowerHands();
                 WorkshopShiftSceneAudit.Render("engine-clean-filter.png",head.position,workCenter,68);
@@ -513,6 +612,157 @@ namespace CarRepair.Editor
             }
         }
 
+        static IEnumerator ReplaceBulb(Operator first,Operator second,SedanEngineService service,Func<string,IEnumerator> observe)
+        {
+            var old=service.Point("Old bulb carrier");
+            var spare=service.Point("New bulb carrier");
+            var seat=service.Point("Left bulb carrier seat");
+            var fastener=service.Point("Lamp retaining screw");
+            var plug=service.Point("Headlamp plug");
+            Need(old && spare && seat && fastener,"The original plug-only flow has no tool retainer and replaceable bulb carrier.");
+            yield return first.RefusePart(old,Vector3.up*.110f);
+            yield return first.RefusePart(plug,service.Point("Headlamp socket").position-plug.position);
+            if(observe!=null) yield return observe("cart-tool");
+            yield return first.WorkLampRetainer(fastener,true,observe);
+            if(observe!=null) yield return observe("old-in-car");
+            var origin=old.position;
+            yield return first.DirectDrag("Old bulb carrier",Vector3.up*.035f);
+            Need(Vector3.Distance(origin,old.position)<.003f,"A partial pull removed the old carrier.");
+            yield return first.DirectDrag("Old bulb carrier",Vector3.up*.104f);
+            Need(Vector3.Distance(origin,old.position)<.003f,"A carrier dropped outside the used slot must return to its seat.");
+            yield return first.DirectCarryTo("Old bulb carrier",Vector3.up*.104f,service.Point("Used bulb carrier rest"));
+            Need(old.parent.name=="Used bulb carrier rest","The extracted carrier missed its used-parts tray.");
+            if(observe!=null) yield return observe("cart-stock");
+            yield return second.RefusePart(old,seat.position-old.position);
+            yield return second.FitBulb(spare,seat,false,observe);
+            if(observe!=null) yield return observe("cart-stock");
+            yield return second.FitBulb(spare,seat,true,observe);
+            yield return second.RefusePart(plug,service.Point("Headlamp socket").position-plug.position);
+            Need(!service.LampTested,"New carrier bypassed retainer and electrical checks.");
+            if(observe!=null) yield return observe("cart-tool");
+            yield return second.WorkLampRetainer(fastener,false,observe);
+            Need(!service.LampTested,"Tightening the retainer bypassed the electrical check.");
+            Debug.Log("Lamp carrier passed: locked old carrier, premature plug, trigger-only screw, short pull, wrong carrier, underside insertion and full physical exchange.");
+        }
+
+        public static IEnumerator RunHeadlampOnly(WorkshopShift shop,bool useLeft,Func<string,IEnumerator> observe)
+        {
+            var service=((FirstSedanJob)shop.ActiveJob).Engine;
+            Need(service.IsOpen && !service.LampTested && service.CoolingStep=="Drain","Expected a fresh open-hood lamp job.");
+            Need(XRController.leftHand==null && XRController.rightHand==null,"Headlamp check requires unused simulated controller slots.");
+            var left=InputSystem.AddDevice<XRSimulatedController>();
+            var right=InputSystem.AddDevice<XRSimulatedController>();
+            InputSystem.SetDeviceUsage(left,CommonUsages.LeftHand);
+            InputSystem.SetDeviceUsage(right,CommonUsages.RightHand);
+            try
+            {
+                var l=new Operator(shop,service,left,true);
+                var r=new Operator(shop,service,right,false);
+                var first=useLeft?l:r;
+                var second=useLeft?r:l;
+                var head=shop.Player.Head;
+                yield return l.Send(head.position+Vector3.left*.21f,Quaternion.identity);
+                yield return r.Send(head.position+Vector3.right*.21f,Quaternion.identity);
+                yield return ReplaceBulb(first,second,service,observe);
+                yield return observe("plug-loose");
+                var plug=service.Point("Headlamp plug");
+                var insert=service.Point("Headlamp socket").position-plug.position;
+                var original=plug.position;
+                yield return first.DirectDrag("Headlamp plug",Vector3.up*.095f);
+                Need(Vector3.Distance(plug.position,original)<.003f && !service.LampConnected,"Dropped plug did not return.");
+                yield return observe("plug-returned");
+                yield return first.DirectDrag("Headlamp plug",insert,true);
+                Need(Vector3.Distance(plug.position,original)<.003f && !service.LampConnected,"Pause committed a temporary preview.");
+                yield return first.DirectDrag("Headlamp plug",insert);
+                Need(service.LampTested && !service.RadiatorRefitted && service.CoolingStep=="Drain",
+                    "Correct connection failed, or front lamp unexpectedly advanced cooling.");
+                yield return observe("plug-seated");
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(left);
+                InputSystem.RemoveDevice(right);
+            }
+        }
+
+        // Slow, readable demonstration of the air filter job for the in-game guide video.
+        public static IEnumerator RunAirFilterTutorial(WorkshopShift shop,Action<string,string> stage)
+        {
+            var service=((FirstSedanJob)shop.ActiveJob).Engine;
+            Need(service.IsOpen && !service.FilterFitted,"Expected a fresh open-hood air filter job.");
+            Need(XRController.leftHand==null && XRController.rightHand==null,"Tutorial capture needs unused simulated controller slots.");
+            var left=InputSystem.AddDevice<XRSimulatedController>();
+            var right=InputSystem.AddDevice<XRSimulatedController>();
+            InputSystem.SetDeviceUsage(left,CommonUsages.LeftHand);
+            InputSystem.SetDeviceUsage(right,CommonUsages.RightHand);
+            try
+            {
+                var l=new Operator(shop,service,left,true);
+                var r=new Operator(shop,service,right,false);
+                var head=shop.Player.Head;
+                var q=Quaternion.LookRotation(Vector3.Lerp(head.forward,Vector3.down,.55f).normalized,Vector3.up);
+                var rest=-Vector3.up*.45f;
+                yield return l.Send(head.position-head.right*.24f+rest,q,seconds:.2f);
+                yield return r.Send(head.position+head.right*.24f+rest,q,seconds:.2f);
+                IEnumerator Press(Transform target)
+                {
+                    yield return r.Glide(target.position+Vector3.up*.030f,q,frames:30);
+                    yield return r.Glide(target.position+Vector3.up*.012f,q,frames:14);
+                    yield return r.Glide(r.wrist,q,trigger:true,frames:6);
+                    yield return r.Glide(r.wrist,q,frames:8);
+                }
+                IEnumerator Grab(Transform part)
+                {
+                    yield return r.Glide(part.position+Vector3.up*.065f,q,frames:34);
+                    yield return r.Glide(part.position+Vector3.up*.022f,q,frames:16);
+                    yield return r.Glide(r.wrist,q,grip:true,frames:8);
+                    Need(service.BusyHands,"The tutorial hand did not pick up "+part.name);
+                }
+
+                stage("Release both airbox clips.","松开滤盒两侧卡扣");
+                yield return Press(service.Point("Left airbox clip"));
+                yield return Press(service.Point("Right airbox clip"));
+
+                stage("Lift the old filter out and set it on the USED tray.","提出旧滤芯，放到工具车旧件位");
+                var used=service.Point("Used air filter");
+                var tray=service.Point("Used filter rest");
+                var seat=service.Point("Airbox seat");
+                yield return Grab(used);
+                yield return r.Glide(r.wrist+Vector3.up*.11f,q,grip:true,frames:26);
+                var offset=used.position-r.wrist;
+                yield return r.Glide(tray.position+Vector3.up*.060f-offset,q,grip:true,frames:50);
+                yield return r.Glide(r.wrist,q,grip:true,frames:10);
+                yield return r.Glide(r.wrist,q,frames:12);
+                Need(!service.BusyHands && Vector3.Distance(used.position,seat.position)>.09f,"The old filter did not reach the used tray.");
+
+                stage("Take the new filter from the cart.","从工具车拿起新滤芯");
+                var fresh=service.Point("New air filter");
+                yield return Grab(fresh);
+                yield return r.Glide(r.wrist+Vector3.up*.10f,q,grip:true,frames:22);
+                offset=fresh.position-r.wrist;
+
+                stage("Lower it into the box from above.","从上方放进滤盒");
+                yield return r.Glide(seat.position+Vector3.up*.12f-offset,q,grip:true,frames:50);
+                yield return r.Glide(seat.position+Vector3.up*.018f-offset,q,grip:true,frames:26);
+                yield return r.Glide(r.wrist,q,grip:true,frames:8);
+                yield return r.Glide(r.wrist,q,frames:12);
+                Need(!service.BusyHands && !service.FilterFitted,"The new filter was not left seated in the open box.");
+
+                stage("Trigger the lid to close it.","扳机合上滤盒盖");
+                yield return Press(service.Point("Airbox lid"));
+                Need(service.FilterFitted,"The lid did not close on the new filter.");
+
+                stage("Air filter replaced.","空气滤芯更换完成");
+                yield return r.Glide(r.wrist,q,frames:45);
+                yield return r.Glide(head.position+head.right*.24f+rest,q,frames:24);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(left);
+                InputSystem.RemoveDevice(right);
+            }
+        }
+
         public static IEnumerator RunCoolingOnly(WorkshopShift shop)
         {
             var service=shop.ActiveJob.GetComponentInChildren<SedanEngineService>(true);
@@ -545,8 +795,8 @@ namespace CarRepair.Editor
             var grip=service.Point("Radiator grip").GetComponent<WorkshopGrab>();
             Need(!grip.isActiveAndEnabled,"Radiator grip unlocked before draining or disconnecting the circuit.");
             yield return tool.CoolingAction(hand);
-            for(int i=0;i<8;i++){
-                Need(service.CoolingStep=="Disconnect" && !grip.isActiveAndEnabled,"Core freed before all eight connections.");
+            for(int i=0;i<5;i++){
+                Need(service.CoolingStep=="Disconnect" && !grip.isActiveAndEnabled,"Core freed before all five service actions.");
                 yield return tool.CoolingAction(hand);
             }
             Need(service.CoolingStep=="Lift","Radiator readiness failed after all fittings were released.");
@@ -571,7 +821,7 @@ namespace CarRepair.Editor
             Need(service.CoolingStep=="Lower" && Vector3.Distance(service.RadiatorTravel,up)<.002f,"Off-axis re-seat was accepted.");
             yield return hand.RadiatorDrag(-up+Vector3.up*.017f,Vector3.right*.008f,capture:"radiator-guided-refit.png");
             Need(service.CoolingStep=="Reconnect" && service.RadiatorTravel.sqrMagnitude<.00001f,"Aligned core did not magnetically seat.");
-            for(int i=0;i<8;i++){Need(!service.Complete && service.CoolingStep=="Reconnect","Early cooling completion.");yield return tool.CoolingAction(hand);}
+            for(int i=0;i<5;i++){Need(!service.Complete && service.CoolingStep=="Reconnect","Early cooling completion.");yield return tool.CoolingAction(hand);}
             Need(service.CoolingStep=="Fill" && !service.Complete,"Refill must gate completion.");
             yield return tool.CoolingAction(hand);
             Need(service.RadiatorRefitted && (!requireEngineComplete || service.Complete),"Coolant refill failed to clear the first engine ticket.");

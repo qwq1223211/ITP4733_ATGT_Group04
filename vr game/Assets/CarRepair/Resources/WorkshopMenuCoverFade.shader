@@ -49,9 +49,10 @@ Shader "CarRepair/Workshop Menu Cover"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv*_BaseMap_ST.xy+_BaseMap_ST.zw);
-                half edge=smoothstep(0.02,0.38,i.uv.x)*smoothstep(0.00,0.10,i.uv.y)
-                    * (1-smoothstep(0.94,1.0,i.uv.y));
-                return half4(c.rgb*_BaseColor.rgb,edge*_BaseColor.a);
+                half edge=smoothstep(0.0,0.07,i.uv.x)*(1.0-smoothstep(0.95,1.0,i.uv.x))
+                    *smoothstep(0.0,0.04,i.uv.y)*(1.0-smoothstep(0.96,1.0,i.uv.y));
+                half3 face=half3(0.013h,0.016h,0.018h);
+                return half4(lerp(face,c.rgb*_BaseColor.rgb*.94h,edge),_BaseColor.a);
             }
             ENDHLSL
         }

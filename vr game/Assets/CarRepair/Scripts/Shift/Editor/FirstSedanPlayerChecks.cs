@@ -110,7 +110,7 @@ namespace CarRepair.Editor
             yield return new WaitForSecondsRealtime(.42f);
         }
 
-        public static IEnumerator OpenHoodAtCar(WorkshopShift shift,bool closeAfter=false,bool useLeftHand=false)
+        public static IEnumerator OpenHoodAtCar(WorkshopShift shift,bool closeAfter=false,bool useLeftHand=false,bool verifyMovement=true)
         {
             var job=(FirstSedanJob)shift.ActiveJob;
             var catchPoint=job.HoodTarget;
@@ -159,8 +159,14 @@ namespace CarRepair.Editor
                     } while(Time.realtimeSinceStartup<end);
                 }
                 var eye=shift.Player.Head.position;
-                var prompt=job.transform.Find("First hood walkthrough");
-                if(closeAfter) CheckPrompt(WorkshopLocale.Tr("DRIVER DOOR","找到驾驶门"));
+                var prompt=job.transform.Find("Contextual service tag");
+                if(closeAfter)
+                {
+                    Require(prompt && !prompt.gameObject.activeInHierarchy,"An unsolicited tag obscured arrival.");
+                    shift.ShowHint();
+                    yield return new WaitForSecondsRealtime(.28f);
+                    CheckPrompt(WorkshopLocale.Tr("driver's door handle","驾驶侧门把手"));
+                }
                 void CheckPrompt(string text)
                 {
                     Require(prompt && prompt.gameObject.activeInHierarchy &&
@@ -186,7 +192,12 @@ namespace CarRepair.Editor
                 yield return Hand(door.position,true,.45f);
                 yield return Hand(door.position,false);
                 Require(cabin.gameObject.activeInHierarchy,"Opening the driver's door did not expose the cabin release.");
-                if(closeAfter) CheckPrompt(WorkshopLocale.Tr("HOOD RELEASE","拉开车内锁"));
+                if(closeAfter)
+                {
+                    shift.ShowHint();
+                    yield return new WaitForSecondsRealtime(.28f);
+                    CheckPrompt(WorkshopLocale.Tr("lever above the pedals","踏板上方的拉手"));
+                }
                 var restLip=car.HoodPoint(rest[2]);
                 WorkshopShiftSceneAudit.Render("hood-cabin-release.png",car.Point(new Vector3(-1.08f,1.13f,.20f)),cabin.position,48);
                 yield return Hand(cabin.position,false);
@@ -247,6 +258,7 @@ namespace CarRepair.Editor
                     WorkshopShiftSceneAudit.Render("hood-closed-high.png",car.Point(new Vector3(0,1.12f,2.51f)),at,54);
                     yield break;
                 }
+                if(!verifyMovement) yield break;
                 var nut=job.Engine.Point("Shield nut").position;
                 var start=shift.Player.Head.position;
                 l.primary2DAxis=Vector2.down;

@@ -26,12 +26,12 @@ namespace CarRepair
         const float Lift=.600f, Snap=.032f, SideTolerance=.047f;
         static readonly Fitting[] fittings={
             new Fitting("RadiatorCap",new Vector3(.255f,.763f,1.850f),new Vector2(-.032f,-.175f),"Remove the pressure cap.","Fit the pressure cap."),
-            new Fitting("RadiatorUpperHose",new Vector3(-.289f,.714f,1.799f),new Vector2(-.155f,-.395f),"Disconnect the upper hose.","Reconnect the upper hose."),
+            new Fitting("RadiatorUpperHose",new Vector3(-.289f,.714f,1.799f),new Vector2(-.155f,-.395f),"Disconnect the upper and recovery hoses.","Reconnect the upper and recovery hoses."),
             new Fitting("RadiatorLowerHose",new Vector3(.263f,.411f,1.681f),new Vector2(.098f,-.395f),"Disconnect the lower hose at the water pump.","Reconnect the lower hose."),
             new Fitting("RadiatorOverflowHose",new Vector3(.341f,.744f,1.840f),new Vector2(.114f,-.181f),"Disconnect the recovery hose.","Reconnect the recovery hose."),
             new Fitting("RadiatorUpperStays",new Vector3(-.343f,.7667f,1.897f),Vector2.zero,"Release the left upper stay with the ratchet.","Secure the left upper stay.",true,false),
             new Fitting("RadiatorUpperStays",new Vector3(.343f,.7667f,1.897f),new Vector2(.267f,-.084f),"Release the right stay and lift the pair.","Fit and secure the right upper stay.",true),
-            new Fitting("ShieldNut",new Vector3(-.022f,.853f,1.758f),new Vector2(.047f,-.068f),"Undo the shield nut with the ratchet.","Fit and secure the shield nut.",true),
+            new Fitting("ShieldNut",new Vector3(-.022f,.853f,1.758f),new Vector2(.047f,-.068f),"Undo the shield nut; the shield lifts off with it.","Refit the shield and secure its nut.",true),
             new Fitting("HeatShield",new Vector3(.065f,.822f,1.786f),new Vector2(-.202f,-.068f),"Lift the heat shield off its studs.","Fit the shield onto its studs.")
         };
 
@@ -61,6 +61,7 @@ namespace CarRepair
         internal bool Refitting => phase==Phase.Reconnect;
         internal bool Holding => grab && grab.Held;
         internal bool Complete => phase==Phase.Done;
+        const int LeftUpperStay=4, RightUpperStay=5;
         internal bool Started => phase!=Phase.Waiting;
         internal bool InProgress => phase>Phase.Drain && !Complete;
         internal bool Guiding => phase==Phase.Lift || phase==Phase.SlideOut || phase==Phase.SlideBack || phase==Phase.Lower;
@@ -68,6 +69,8 @@ namespace CarRepair
         internal int FittingCount => fittings.Length;
         internal Transform Action => Started && !Guiding && !Complete ? marker : null;
         internal Transform Target => Guiding ? grab.transform : Action;
+        internal Vector3? ReleasedUpperStayForGuide => phase==Phase.Disconnect && fitting==RightUpperStay
+            ? Contact(LeftUpperStay) : null;
         internal WorkshopGrab Grip => grab;
         internal Vector3 Displacement => shift;
         internal string Step => phase.ToString();
@@ -138,22 +141,38 @@ namespace CarRepair
             phase=Phase.Drain;Refresh();Announce();
         }
 
-        static readonly string[] fittingNamesZh={"散热器压力盖","上水管","下水管","溢流管","左上支架","右上支架","隔热罩螺母","隔热罩"};
+        static readonly string[] fittingNamesZh={"散热器压力盖","上水管和溢流管","下水管","溢流管","左上支架","右上支架","隔热罩螺母（连同隔热罩）","隔热罩"};
 
-        internal string Instruction()
+        const int Cap=0, UpperHose=1, OverflowHose=3, ShieldNutIndex=6, HeatShieldIndex=7;
+        // The cap, recovery hose and heat shield come off together with their neighbouring main action.
+        static bool Companion(int i) => i==Cap || i==OverflowHose || i==HeatShieldIndex;
+        static int CompanionOf(int i) => i==UpperHose ? OverflowHose : i==ShieldNutIndex ? HeatShieldIndex : -1;
+        int NextDisconnect(){ for(int i=0;i<fittings.Length;i++) if(!disconnected[i] && !Companion(i)) return i; return -1; }
+        int NextReconnect(){ for(int i=fittings.Length-1;i>=0;i--) if(disconnected[i] && !Companion(i)) return i; return -1; }
+        void SetFitting(int i,bool removing)
         {
+            disconnected[i]=removing;
+            if(!fittings[i].moves) return;
+            stored[i]=removing;
+            PoseFitting(i);
+            if(fittings[i].group=="ShieldNut") nutRemoved=removing;
+        }
+
+        internal string Instruction(int selectedFitting=-1)
+        {
+            int index=selectedFitting>=0 ? selectedFitting : fitting;
             switch(phase)
             {
-                case Phase.Drain: return WorkshopLocale.Tr("Trigger the recovery valve to drain.", "用扳机操作车头回收阀，排出冷却液。");
-                case Phase.Disconnect: return WorkshopLocale.Tr(fittings[fitting].remove,
-                    (NeedsTool?"对准套筒，摆动扳手松开":"用扳机拆")+fittingNamesZh[fitting]+"。");
-                case Phase.Reconnect: return WorkshopLocale.Tr(fittings[fitting].install,
-                    (NeedsTool?"对准套筒，摆动扳手固定":"用扳机装回")+fittingNamesZh[fitting]+"。");
-                case Phase.Lift: return WorkshopLocale.Tr("Grip the top tank. Lift straight to green.", "抓住散热器顶部，垂直抬到绿色位置。");
-                case Phase.SlideOut: return WorkshopLocale.Tr("Grip and slide the radiator onto the stand.", "抓住散热器，沿导轨滑到侧边支架。");
-                case Phase.SlideBack: return WorkshopLocale.Tr("Inspect, then slide back to the green guide.", "检查芯体，再把散热器滑回绿色导轨。");
+                case Phase.Drain: return WorkshopLocale.Tr("Trigger the recovery valve: cap off, then drain.", "用扳机按车头回收阀排液（压力盖随之取下）");
+                case Phase.Disconnect: return WorkshopLocale.Tr(fittings[index].remove,
+                    (fittings[index].wrench?"松开":"用扳机拆")+fittingNamesZh[index]+"。");
+                case Phase.Reconnect: return WorkshopLocale.Tr(fittings[index].install,
+                    (fittings[index].wrench?"固定":"用扳机装回")+fittingNamesZh[index]+"。");
+                case Phase.Lift: return WorkshopLocale.Tr("Grip the top tank. Lift straight to green.", "抓散热器顶部直抬至绿标");
+                case Phase.SlideOut: return WorkshopLocale.Tr("Grip and slide the radiator onto the stand.", "抓散热器沿轨滑至侧架");
+                case Phase.SlideBack: return WorkshopLocale.Tr("Inspect, then slide back to the green guide.", "检查芯体后滑回绿色导轨");
                 case Phase.Lower: return WorkshopLocale.Tr("Lower onto the green saddles, then let go.", "放到绿色底座，然后松手。");
-                case Phase.Fill: return WorkshopLocale.Tr("Trigger the pump to refill coolant.", "用扳机操作回收泵，重新加注冷却液。");
+                case Phase.Fill: return WorkshopLocale.Tr("Trigger the pump to refill; the cap goes back on.", "扳机按回收泵补冷却液，压力盖随之装回");
                 case Phase.Done: return WorkshopLocale.Tr("Cooling circuit refilled.", "冷却回路已重新加注。");
                 default: return null;
             }
@@ -169,10 +188,11 @@ namespace CarRepair
         {
             if(index<0) return !withTool && (phase==Phase.Drain || phase==Phase.Fill);
             if(fittings[index].wrench!=withTool) return false;
+            if(Companion(index)) return false;
             if(phase==Phase.Disconnect)
-                return !disconnected[index] && (index!=5 || disconnected[4]) && (index!=7 || disconnected[6]);
+                return !disconnected[index] && (index!=RightUpperStay || disconnected[LeftUpperStay]);
             if(phase==Phase.Reconnect)
-                return disconnected[index] && (index!=4 || !disconnected[5]) && (index!=6 || !disconnected[7]);
+                return disconnected[index] && (index!=LeftUpperStay || !disconnected[RightUpperStay]);
             return false;
         }
 
@@ -186,22 +206,18 @@ namespace CarRepair
         internal void Act(int index,bool withTool)
         {
             if(!Available(index,withTool)) return;
-            if(phase==Phase.Drain){phase=Phase.Disconnect;fitting=0;}
-            else if(phase==Phase.Fill)phase=Phase.Done;
+            if(phase==Phase.Drain){SetFitting(Cap,true);phase=Phase.Disconnect;fitting=NextDisconnect();}
+            else if(phase==Phase.Fill){SetFitting(Cap,false);phase=Phase.Done;}
             else{
                 bool removing=phase==Phase.Disconnect;
-                var f=fittings[index];
-                disconnected[index]=removing;
-                if(f.moves){
-                    stored[index]=removing;
-                    PoseFitting(index);
-                    if(f.group=="ShieldNut")nutRemoved=removing;
-                }
+                int companion=CompanionOf(index);
                 if(removing){
-                    fitting=System.Array.IndexOf(disconnected,false);
+                    SetFitting(index,true);if(companion>=0)SetFitting(companion,true);
+                    fitting=NextDisconnect();
                     if(fitting<0){fitting=fittings.Length-1;phase=Phase.Lift;}
                 }else{
-                    fitting=System.Array.LastIndexOf(disconnected,true);
+                    if(companion>=0)SetFitting(companion,false);SetFitting(index,false);
+                    fitting=NextReconnect();
                     if(fitting<0){fitting=0;phase=Phase.Fill;}
                 }
             }
@@ -242,6 +258,7 @@ namespace CarRepair
         {
             hand=args.interactorObject as WorkshopHandInteractor;
             if(!hand)return;
+            if(shop.ActiveJob is FirstSedanJob job) job.ClearPartFeedback(grab.transform);
             startPalm=bay.Car.Frame.InverseTransformPoint(hand.transform.position);
             startRotation=hand.transform.rotation;
             raw=startShift=shift;aligned=true;releasePending=false;
@@ -291,13 +308,18 @@ namespace CarRepair
                     case Phase.Lift:phase=Phase.SlideOut;break;
                     case Phase.SlideOut:phase=Phase.SlideBack;break;
                     case Phase.SlideBack:phase=Phase.Lower;break;
-                    case Phase.Lower:phase=Phase.Reconnect;fitting=fittings.Length-1;break;
+                    case Phase.Lower:phase=Phase.Reconnect;fitting=NextReconnect();break;
                 }
                 Refresh();Announce();
             }else{
                 if(!vertical && aligned)stable=shift;
                 Rollback();
-                if(!aligned)shop.SetInstruction("Align the radiator","Match the guide and keep the tank upright before releasing.");
+                if(!aligned)
+                {
+                    shop.SetInstruction("Align the radiator","Match the guide and keep the tank upright before releasing.");
+                    if(shop.ActiveJob is FirstSedanJob job)
+                        job.ReportPartFeedback(grab.transform,"Align to the guide. Keep it upright.","对准导轨，保持竖直");
+                }
             }
         }
 

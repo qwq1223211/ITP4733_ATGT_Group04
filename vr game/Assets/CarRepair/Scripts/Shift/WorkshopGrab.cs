@@ -12,6 +12,7 @@ namespace CarRepair
         public Func<bool> CanGrab { get; set; }
         public Action<WorkshopGrab> Released { get; set; }
         public bool Held => isSelected;
+        internal Transform SprayGrip { get; set; }
         bool pendingRelease;
         Pose releasedPose;
         WorkshopHandInteractor releasingHand;

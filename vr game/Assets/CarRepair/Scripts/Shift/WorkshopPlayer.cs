@@ -25,6 +25,7 @@ namespace CarRepair
         internal void SeatRatchet(Transform head) { socketHead=head; seatFrame=Time.frameCount; }
         WorkshopJob surfaceJob;
         BoxCollider sedanFootprint;
+        BoxCollider partsCartCounter;
         Collider workshopFloor;
         readonly RaycastHit[] walkHits=new RaycastHit[48];
         float walkSpeed;
@@ -74,6 +75,8 @@ namespace CarRepair
             shift = owner;
             WorkshopToolSurface.Stationary(owner);
             sedanFootprint=owner.Sedan.GetComponent<BoxCollider>();
+            var counter=owner.Cart.Find("Counter");
+            if(counter) partsCartCounter=counter.GetComponent<BoxCollider>();
             foreach (var box in owner.Cart.root.GetComponentsInChildren<BoxCollider>())
                 if (box.name=="Floor_Main") { workshopFloor=box; break; }
             rig = FindObjectOfType<XROrigin>();
@@ -138,7 +141,10 @@ namespace CarRepair
             curtain.SetActive(false);
         }
 
-        public void Travel(Vector3 floorPoint,Vector3 horizontalForward)
+        public void Travel(Vector3 floorPoint,Vector3 horizontalForward) =>
+            Travel(floorPoint,horizontalForward,null);
+
+        internal void Travel(Vector3 floorPoint,Vector3 horizontalForward,System.Action onAligned)
         {
             if (!Head) return;
             landing = floorPoint;
@@ -150,11 +156,12 @@ namespace CarRepair
             {
                 landed = true;
                 Align();
+                onAligned?.Invoke();
             }
-            else transit = StartCoroutine(Transition());
+            else transit = StartCoroutine(Transition(onAligned));
         }
 
-        IEnumerator Transition()
+        IEnumerator Transition(System.Action onAligned)
         {
             curtain.SetActive(true);
             for (float t = 0; t < .10f; t += Time.unscaledDeltaTime)
@@ -164,6 +171,7 @@ namespace CarRepair
             }
             fade.color = Color.black;
             Align();
+            onAligned?.Invoke();
             yield return null;
             for (float t = 0; t < .14f; t += Time.unscaledDeltaTime)
             {
@@ -224,10 +232,14 @@ namespace CarRepair
             if (Suspended) { walkSpeed=0; return; }
             if (left.MenuPressed || (Keyboard.current?.escapeKey.wasPressedThisFrame ?? false))
             { shift.TogglePause(); return; }
-            if(MenuVisible && (Mouse.current?.leftButton.wasPressedThisFrame ?? false))
+            if(MenuVisible && Mouse.current!=null)
             {
                 var mouseRay=Head.GetComponent<Camera>().ScreenPointToRay(Mouse.current.position.ReadValue());
-                if(WorkshopMenuStyle.Pick(mouseRay,out var button,out _)) { button.Pressed?.Invoke(); return; }
+                if(WorkshopMenuStyle.Pick(mouseRay,out var button,out _))
+                {
+                    button.PointAt(Mouse.current.leftButton.isPressed);
+                    if(Mouse.current.leftButton.wasPressedThisFrame) { button.Pressed?.Invoke(); return; }
+                }
             }
             if (left.PanelPressed || right.PanelPressed)
             {
@@ -300,6 +312,11 @@ namespace CarRepair
                 var head=upper+moved;
                 if(first) step=first.AllowWalkEscape(feet,head,radius,step);
                 if(step.sqrMagnitude<=MinimumWalkStepSquared) break;
+                // The tracked head can enter the solid countertop between stick steps.
+                // Reject deeper input and let the sweeps continue against every other shape.
+                var cartExit=Vector3.zero;
+                bool overlapsCounter=first && TryWalkEscape(partsCartCounter,feet,head,radius,out cartExit);
+                if(overlapsCounter && Vector3.Dot(step,cartExit)<-.000001f) break;
                 float length=step.magnitude;
                 Vector3 direction=step/length;
                 float allowed=length;
@@ -314,6 +331,7 @@ namespace CarRepair
                         var shape=hit.collider;
                         if (!shape || shape.transform.IsChildOf(rig.transform) || shape.transform.IsChildOf(shift.transform)) continue;
                         if (doorsOnly && !first.IsDoorWalkProxy(shape)) continue;
+                        if(overlapsCounter && shape==partsCartCounter) continue;
                         // A real sidestep or a moving door can put the tracked capsule inside a
                         // proxy. The escape constraint above handles this contact, not the cast.
                         if(first && (doorsOnly || shape==first.ChassisWalkProxy) &&

@@ -80,7 +80,11 @@ namespace CarRepair
             if (target==track[1].transform) return "Brush contact";
             if (!circuit.Repaired) return "Try speed 2";
             int mask=place==Place.Rig ? circuit.VerifiedBenchDetents : circuit.VerifiedCarDetents;
-            return (mask&1)==0 ? "Test speed 1" : (mask&2)==0 ? "Test speed 2" : "Test speed 3";
+            int nextSpeed=(mask&1)==0 ? 1 : (mask&2)==0 ? 2 : 3;
+            if (place==Place.Fascia && acc && plug && !circuit.Verified)
+                return WorkshopLocale.Tr($"{nextSpeed}: Wait, watch ribbon",
+                    $"{(nextSpeed==1 ? "一" : nextSpeed==2 ? "二" : "三")}档：等飘带动");
+            return $"Test speed {nextSpeed}";
         }
 
         public override bool HintRotate => dial && HintAnchor==dial;
@@ -120,7 +124,8 @@ namespace CarRepair
             Box(station,"Test base",V(0,.021f,0),V(.65f,.042f,.31f),Iron);
             Box(station,"Known load housing",V(0,.13f,.111f),V(.61f,.24f,.075f),Teal);
             Text(station,"BLOWER LOAD   /   12 V",V(-.121f,.213f,.066f),.021f);
-            rigDisplay=Text(station,"LOAD OFF",V(-.121f,.148f,.064f),.024f);
+            rigDisplay=Text(station,WorkshopLocale.Tr("LOAD OFF","负载已断开"),V(-.121f,.148f,.064f),.024f);
+            WorkshopLocale.Apply(rigDisplay);
             for (int i=0;i<3;i++) lamps[i]=Box(station,"Output "+(i+1),V(-.195f+i*.074f,.093f,.065f),V(.049f,.014f,.019f),Recess);
             BuildLoadFan(station);
             rig=Node(station,"Keyed rig socket",V(0,.095f,-.081f));
@@ -136,6 +141,7 @@ namespace CarRepair
             Box(pencil,"Fibre tip",V(0,0,.069f),V(.014f,.015f,.047f),Alloy);
             brush=Pickable(pencil,grip.GetComponent<Collider>(),g=>g.Dock(brushRest,Vector3.zero,Quaternion.identity));
             BuildModule();
+            WorkshopLocale.Changed+=RefreshReadoutLanguage;
             Refresh();
         }
 
@@ -175,6 +181,7 @@ namespace CarRepair
             Box(panel,"Vent recess",V(0,.085f,-.051f),V(.19f,.063f,.028f),Recess);
             for (int i=0;i<4;i++) Box(panel,"Vent louvre",V(0,.064f+i*.014f,-.070f),V(.18f,.004f,.016f),Alloy);
             ventState=Text(panel,"FAN 2",V(-.026f,.136f,-.078f),.022f);
+            WorkshopLocale.Apply(ventState);
             var pin=Node(panel,"Airflow ribbon pin",V(.072f,.109f,-.081f));
             for (int i=0;i<ribbons.Length;i++)
             {
@@ -389,7 +396,7 @@ namespace CarRepair
             if (output!=drawnLamps)
             {
                 drawnLamps=output;
-                rigDisplay.text=output==0?"ISOLATED":"DETENT "+detent+"    "+(circuit.Output?"LOAD ON":"OPEN");
+                RefreshRigReadout(output);
                 for (int i=0;i<3;i++) Tint(lamps[i],output==i+1?Green:Recess);
             }
         }
@@ -441,8 +448,7 @@ namespace CarRepair
             lid.localRotation=Quaternion.Euler(open?86:0,0,0);
             dial.localRotation=Quaternion.Euler(0,0,45-(detent-1)*45);
             dialNumber.text=detent.ToString();
-            ventState.text=circuit.Verified ? "AIRFLOW OK" : !acc || !plug ? "FAN OFF" :
-                circuit.CarDropout && !circuit.Repaired && detent==2 ? "FAN 2  /  CUTOUT" : "FAN "+detent;
+            RefreshVentReadout();
             ventState.color=circuit.Verified ? Green : Alloy;
             corrosion.gameObject.SetActive(open && !circuit.Repaired);
             Tint(track[1],circuit.Repaired?Amber:Recess);
@@ -462,8 +468,30 @@ namespace CarRepair
             else { goal=acc?"Investigate the blower dropout":"Remove the isolated switch"; hint=acc?"Grip and twist the FAN knob through 1, 2 and 3. Watch the ribbon. Touch ACC to isolate the circuit.":"Press both amber tabs and the green plug latch. Grip the switch housing and put it in the cart tray."; }
             shift.SetInstruction(goal,hint,Evidence());
         }
+        void RefreshReadoutLanguage()
+        {
+            RefreshVentReadout();
+            RefreshRigReadout(place==Place.Rig && rigPower ? detent*(circuit.Output?1:-1) : 0);
+        }
+
+        void RefreshVentReadout()
+        {
+            SetLocalizedText(ventState,circuit.Verified ? WorkshopLocale.Tr("AIRFLOW OK","出风正常") :
+                !acc || !plug ? WorkshopLocale.Tr("FAN OFF","风扇已关") :
+                circuit.CarDropout && !circuit.Repaired && detent==2 ? WorkshopLocale.Tr("FAN 2  /  CUTOUT","二档  /  断风") :
+                WorkshopLocale.Tr("FAN "+detent,"风扇 "+detent+" 档"));
+        }
+
+        void RefreshRigReadout(int output)
+        {
+            SetLocalizedText(rigDisplay,output==0 ? WorkshopLocale.Tr("ISOLATED","电源已隔离") :
+                WorkshopLocale.Tr("DETENT "+detent+"    "+(output>0?"LOAD ON":"OPEN"),
+                    detent+" 档    "+(output>0?"负载运行":"断路")));
+        }
+
         protected override void OnDisable()
         {
+            WorkshopLocale.Changed-=RefreshReadoutLanguage;
             if (blower) blower.Stop();
             if (testBlower) testBlower.Stop();
             if (motorSound) Destroy(motorSound);
