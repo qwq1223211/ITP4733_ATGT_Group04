@@ -23,11 +23,14 @@ namespace CarRepair
         readonly Mesh glowMesh;
         readonly Material glowFinish;
         readonly Light[] beams=new Light[2];
+        Light bayLight;
+        ParticleSystem steamFx, burstFx;
+        Material fxMat;
         static readonly Vector3 socketPoint=new Vector3(-.457f,.791f,1.897f);
         static readonly Vector3 looseOffset=new Vector3(.093f,0,-.013f);
         readonly Quaternion elementRotation;
         readonly Transform lampClamp, usedLampTray, lampStock, filterStock;
-        readonly TextMeshPro lampStockLabel, newFilterLabel, usedFilterLabel;
+        readonly TextMeshPro lampStockLabel, newFilterLabel, usedFilterLabel, ratchetLabel;
         readonly TMP_FontAsset lampStockFont;
         bool draggingPlug;
         bool lampLeft, lampRight;
@@ -110,6 +113,10 @@ namespace CarRepair
             ToolTray=Node(host,"Ratchet pickup tray",Vector3.zero).transform;
             PlaceToolMat(shop);
             Block(ToolTray,"Tool mat",new Vector3(0,-.052f,0),new Vector3(.18f,.016f,.117f),Dark);
+            ratchetLabel=WorkshopProps.Label(ToolTray,WorkshopLocale.Tr("RATCHET","棘轮扳手"),new Vector3(0,-.032f,.072f),.016f);
+            ratchetLabel.transform.localRotation=Quaternion.Euler(65f,180f,0);
+            ratchetLabel.color=Amber;
+            WorkshopLocale.Apply(ratchetLabel);
             cable=Line("Flexible lamp lead",.004f,Dark,4);
             fit=Line("Part seating guide",.0025f,Amber,4);fit.loop=true;
             LampSeat=At("Left bulb carrier seat",new Vector3(-.498f,.883f,1.915f));
@@ -119,17 +126,14 @@ namespace CarRepair
             Block(LampSeat,"Carrier opening",new Vector3(0,-.010f,0),new Vector3(.050f,.001f,.038f),new Color32(13,17,17,255));
             LampRetainer=At("Lamp retaining screw",new Vector3(-.559f,.908f,1.921f));
             LampRetainer.rotation=car.Frame.rotation;
-            Block(LampRetainer,"Retainer boss",new Vector3(0,-.028f,0),new Vector3(.041f,.038f,.045f),Dark);
-            var screw=Cylinder(LampRetainer,"Captive hex screw",new Vector3(0,-.006f,0),new Vector3(.019f,.006f,.019f),Steel);
-            screw.GetComponent<Collider>().enabled=false;
-            lampClamp=Block(LampRetainer,"Swing clamp",new Vector3(.020f,-.013f,0),new Vector3(.064f,.008f,.017f),Amber);
-            UsedLamp=BulbCarrier(LampSeat,"Old bulb carrier",new Color32(104,81,66,255),new Color32(85,74,63,255));
+            WorkshopToolModels.BuildHexRetainerHardware(LampRetainer,out lampClamp);
+            UsedLamp=BulbCarrier(LampSeat,"Old bulb carrier",true);
             lampStock=Node(shop.Cart,"Left headlamp parts tray",new Vector3(.379f,surface+.138f,-.460f)).transform;
             Block(lampStock,"Cart lip mount",new Vector3(-.031f,-.071f,0),new Vector3(.117f,.148f,.077f),Dark);
             Block(lampStock,"Parts tray",new Vector3(0,.008f,0),new Vector3(.179f,.016f,.156f),Dark);
             WorkshopMenuStyle.StockSlot(lampStock,new Vector3(.018f,.018f,.039f),.076f,.066f);
             WorkshopMenuStyle.StockSlot(lampStock,new Vector3(.018f,.018f,-.039f),.076f,.066f);
-            SpareLamp=BulbCarrier(lampStock,"New bulb carrier",new Color32(202,217,209,255),new Color32(222,233,226,255));
+            SpareLamp=BulbCarrier(lampStock,"New bulb carrier",false);
             SpareLamp.localPosition=new Vector3(.018f,.048f,.039f);
             SpareLamp.rotation=LampSeat.rotation;
             usedLampTray=Node(lampStock,"Used bulb carrier rest",new Vector3(.018f,.048f,-.039f)).transform;
@@ -174,16 +178,98 @@ namespace CarRepair
                 beams[i].range=5;beams[i].intensity=4;beams[i].spotAngle=54;beams[i].color=new Color(1,.945f,.82f);
                 beams[i].enabled=false;
             }
+            var workLamp=Node(Frame,"Hood work lamp",Vector3.zero).transform;
+            var lampPos=car.Point(new Vector3(-.04f,1.36f,1.62f));
+            workLamp.SetPositionAndRotation(lampPos,Quaternion.LookRotation(car.Point(new Vector3(-.08f,.72f,1.66f))-lampPos));
+            bayLight=workLamp.gameObject.AddComponent<Light>();
+            bayLight.type=LightType.Spot;
+            bayLight.color=new Color(1f,.90f,.72f);
+            bayLight.range=2.6f;
+            bayLight.spotAngle=84f;
+            bayLight.intensity=2.3f;
+            bayLight.shadows=LightShadows.None;
+            BuildDiagnosticFx();
             MovePlug(car.Point(socketPoint+looseOffset),false,false);
             SetAvailable(false);
         }
 
-        static Transform BulbCarrier(Transform parent,string name,Color collar,Color envelope)
+        void BuildDiagnosticFx()
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            if (shader)
+            {
+                fxMat = new Material(shader) { name = "Engine bay diagnostic particle" };
+                fxMat.SetColor("_BaseColor", Color.white);
+            }
+            var steamNode = At("Radiator overheat steam", new Vector3(.255f, .795f, 1.850f));
+            steamFx = steamNode.gameObject.AddComponent<ParticleSystem>();
+            steamFx.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var sm = steamFx.main;
+            sm.playOnAwake = false;
+            sm.simulationSpace = ParticleSystemSimulationSpace.World;
+            sm.startLifetime = new ParticleSystem.MinMaxCurve(.65f, 1.15f);
+            sm.startSpeed = new ParticleSystem.MinMaxCurve(.14f, .28f);
+            sm.startSize = new ParticleSystem.MinMaxCurve(.024f, .052f);
+            sm.startColor = new Color(.92f, .96f, .98f, .30f);
+            sm.gravityModifier = -.06f;
+            sm.maxParticles = 24;
+            var se = steamFx.emission; se.rateOverTime = 11f;
+            var ss = steamFx.shape; ss.shapeType = ParticleSystemShapeType.Cone; ss.radius = .018f; ss.angle = 18f;
+            steamNode.rotation = Quaternion.LookRotation(Vector3.up);
+            var sr = steamFx.GetComponent<ParticleSystemRenderer>();
+            sr.sharedMaterial = fxMat ? fxMat : Finish(Color.white);
+            sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            var burstNode = At("Engine bay diagnostic burst", new Vector3(0, .80f, 1.60f));
+            burstFx = burstNode.gameObject.AddComponent<ParticleSystem>();
+            burstFx.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var bm = burstFx.main;
+            bm.playOnAwake = false;
+            bm.loop = false;
+            bm.simulationSpace = ParticleSystemSimulationSpace.World;
+            bm.startLifetime = new ParticleSystem.MinMaxCurve(.28f, .55f);
+            bm.startSpeed = new ParticleSystem.MinMaxCurve(.25f, .75f);
+            bm.startSize = new ParticleSystem.MinMaxCurve(.012f, .026f);
+            bm.gravityModifier = .45f;
+            bm.maxParticles = 40;
+            var be = burstFx.emission; be.enabled = false;
+            var bs = burstFx.shape; bs.shapeType = ParticleSystemShapeType.Sphere; bs.radius = .035f;
+            var br = burstFx.GetComponent<ParticleSystemRenderer>();
+            br.sharedMaterial = fxMat ? fxMat : Finish(Color.white);
+            br.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+
+        internal void SetSteam(bool active)
+        {
+            if (!steamFx) return;
+            if (active && !steamFx.isPlaying) steamFx.Play();
+            else if (!active && steamFx.isPlaying) steamFx.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+        }
+
+        internal void PuffDust(Vector3 worldPos)
+        {
+            if (!burstFx) return;
+            burstFx.transform.position = worldPos;
+            var m = burstFx.main;
+            m.gravityModifier = -.05f;
+            m.startColor = new Color(.58f, .50f, .40f, .55f);
+            burstFx.Emit(16);
+        }
+
+        internal void SplashCoolant(Vector3 worldPos, bool fresh)
+        {
+            if (!burstFx) return;
+            burstFx.transform.position = worldPos;
+            var m = burstFx.main;
+            m.gravityModifier = .65f;
+            m.startColor = fresh ? new Color(.28f, .92f, .62f, .85f) : new Color(.64f, .44f, .24f, .80f);
+            burstFx.Emit(20);
+        }
+
+        static Transform BulbCarrier(Transform parent,string name,bool worn)
         {
             var carrier=Node(parent,name,Vector3.zero).transform;
-            Block(carrier,"Keyed collar",Vector3.zero,new Vector3(.051f,.016f,.034f),collar);
-            Block(carrier,"Finger tab",new Vector3(.011f,.013f,0),new Vector3(.022f,.016f,.027f),collar);
-            Block(carrier,"Bulb envelope",new Vector3(0,-.018f,0),new Vector3(.016f,.022f,.016f),envelope);
+            WorkshopToolModels.BuildBulbCarrierVisuals(carrier,worn);
             return carrier;
         }
 
@@ -193,6 +279,7 @@ namespace CarRepair
             lampStockLabel.text=WorkshopLocale.Tr("HEADLAMP\nUSED       NEW","左前灯灯座\n旧件      新件");
             newFilterLabel.text=WorkshopLocale.Tr("NEW FILTER","新滤芯");
             usedFilterLabel.text=WorkshopLocale.Tr("USED FILTER","旧滤芯");
+            if(ratchetLabel) ratchetLabel.text=WorkshopLocale.Tr("RATCHET","棘轮扳手");
         }
 
         internal void PoseLampRetainer(bool loose)
@@ -316,11 +403,21 @@ namespace CarRepair
             fit.sharedMaterial=Finish(aligned?Green:Amber);
         }
 
+        internal void ApplyUpgrades(ShiftRun run)
+        {
+            if(!bayLight || run==null) return;
+            bool led=run.HasUpgrade(ToolUpgrade.LedLamp);
+            bayLight.color=led ? new Color(.92f,.97f,1f) : new Color(1f,.90f,.72f);
+            bayLight.intensity=led ? 3.5f : 2.3f;
+            bayLight.spotAngle=led ? 96f : 84f;
+        }
+
         internal void Dispose()
         {
             WorkshopLocale.Changed-=RefreshLampStock;
             if(glowMesh)Object.Destroy(glowMesh);
             if(glowFinish)Object.Destroy(glowFinish);
+            if(fxMat)Object.Destroy(fxMat);
             if(Car && Dirty) {
                 Dirty.GetComponent<Renderer>().SetPropertyBlock(null);
                 Car.Pose("AirFilter",Vector3.zero,Vector3.up,0,Vector3.zero);

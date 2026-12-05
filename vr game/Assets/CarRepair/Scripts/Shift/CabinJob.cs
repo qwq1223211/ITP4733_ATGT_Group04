@@ -23,6 +23,8 @@ namespace CarRepair
         float impellerSpeed;
         Place place;
         bool acc=true, rigPower, plug=true, open, brushOnTrack;
+        bool celebratedClean, celebratedCircuit;
+        FleetWashStation wash;
         int tabMask, detent=2, epoch, observedState=-1, drawnLamps=-1;
         float dialMotion, wipe, windTime;
         Vector3 lastTip;
@@ -37,7 +39,12 @@ namespace CarRepair
                 if (!pack) return null;
                 if (pack.Held) return place!=Place.Tray ? tray : shift.Station==ServiceStation.Bench ? rig : fascia;
                 if (place==Place.Tray) return module;
-                if (circuit.Verified && place==Place.Fascia && acc && plug) return ribbons[0];
+                if (circuit.Verified && place==Place.Fascia && acc && plug)
+                {
+                    if (wash && !wash.Clean) return wash.GunHeld ? wash.ActiveMudTarget : wash.Hook;
+                    if (wash && !wash.WiperDone) return wash.WiperTarget;
+                    return ribbons[0];
+                }
                 if (place==Place.Fascia && acc && plug && !circuit.CarDropout && detent==2) return ribbons[0];
                 if (place==Place.Rig)
                 {
@@ -60,6 +67,9 @@ namespace CarRepair
         }
         protected override string ActionText(Transform target)
         {
+            if (wash && target==wash.Hook) return WorkshopLocale.Tr("Take wash gun","拿起高压水枪");
+            if (wash && target==wash.ActiveMudTarget) return WorkshopLocale.Tr("Spray mud","扣扳机冲泥");
+            if (wash && target==wash.WiperTarget) return WorkshopLocale.Tr("Swap wiper","点击换雨刷");
             if (target==ribbons[0]) return circuit.Verified ? "Airflow OK" : "Watch airflow";
             if (target==tray) return "Set in cart";
             if (target==rig) return "Seat switch";
@@ -89,13 +99,19 @@ namespace CarRepair
 
         public override bool HintRotate => dial && HintAnchor==dial;
         public override Vector3 HintTravel => open && brush && brush.Held && !circuit.Repaired ? module.forward*.048f : Vector3.zero;
-        public override bool CanTravel => pack && !pack.Held && !brush.Held && !dialGrip.Held;
+        public override bool CanTravel => pack && !pack.Held && !brush.Held && !dialGrip.Held && (!wash || !wash.GunHeld);
 
         public override void Begin(WorkshopShift owner,bool guided)
         {
             shift=owner;
             var body=Own(shift.Bay,"Marlin hatchback",Vector3.up*.10f);
             Instantiate(FleetVehicleLibrary.Load().hatchback,body,false);
+            var washRoot=Node(transform,"Hatchback shared service",Vector3.zero);
+            wash=washRoot.gameObject.AddComponent<FleetWashStation>();
+            wash.Build(shift,ServiceStation.Cabin,shift.Bay.position+V(1.18f,.96f,-.48f),Quaternion.Euler(0,-75f,0),
+                body,new[]{ V(.79f,.64f,.36f), V(.79f,.80f,.52f), V(.78f,.68f,-.26f), V(.78f,.86f,-.40f), V(.76f,.58f,.05f) },
+                Vector3.right,Refresh);
+            wash.AddQuickWiper(body,V(.74f,1.24f,.44f),Quaternion.Euler(0,0,12f));
             var panel=Node(body,"Passenger service fascia",V(.76f,1.03f,.075f));
             panel.localRotation=Quaternion.Euler(0,-90,0);
             Box(panel,"Fascia surround",V(0,0,.025f),V(.40f,.26f,.10f),Iron);
@@ -136,10 +152,11 @@ namespace CarRepair
             Text(station,"SUPPLY",V(-.231f,.027f,-.156f),.014f);
             brushRest=Node(station,"Cleaning pencil rest",V(.235f,.072f,-.041f));
             var pencil=Own(brushRest,"Fibreglass cleaning pencil",Vector3.zero);
-            var grip=Box(pencil,"Textured pencil grip",Vector3.zero,V(.027f,.028f,.116f),Amber);
+            var gripCollider=pencil.gameObject.AddComponent<BoxCollider>();
+            gripCollider.size=V(.030f,.030f,.122f);
+            WorkshopToolModels.BuildCleaningPencilVisuals(pencil);
             brushTip=Node(pencil,"Pencil working tip",V(0,0,.091f));
-            Box(pencil,"Fibre tip",V(0,0,.069f),V(.014f,.015f,.047f),Alloy);
-            brush=Pickable(pencil,grip.GetComponent<Collider>(),g=>g.Dock(brushRest,Vector3.zero,Quaternion.identity));
+            brush=Pickable(pencil,gripCollider,g=>g.Dock(brushRest,Vector3.zero,Quaternion.identity));
             BuildModule();
             WorkshopLocale.Changed+=RefreshReadoutLanguage;
             Refresh();
@@ -417,10 +434,15 @@ namespace CarRepair
                 float stroke=(tip-lastTip).magnitude;
                 if (stroke<.035f)
                 {
-                    wipe+=stroke;
+                    wipe+=stroke*(shift.Run.HasUpgrade(ToolUpgrade.ProKit) ? 1.8f : 1f);
                     corrosion.localScale=new Vector3(1,1,Mathf.Clamp01(1-wipe/.085f));
                 }
-                if (wipe>=.085f && circuit.Clean(2,rigPower,open)) { Click(brushTip); Refresh(); }
+                if (wipe>=.085f && circuit.Clean(2,rigPower,open))
+                {
+                    Click(brushTip);
+                    if (!celebratedClean) { celebratedClean=true; WorkshopAtmosphere.CelebrateStep(track[1].transform.position); }
+                    Refresh();
+                }
             }
             brushOnTrack=touching; lastTip=tip;
         }
@@ -452,21 +474,76 @@ namespace CarRepair
             ventState.color=circuit.Verified ? Green : Alloy;
             corrosion.gameObject.SetActive(open && !circuit.Repaired);
             Tint(track[1],circuit.Repaired?Amber:Recess);
-            bool verified=circuit.Verified && place==Place.Fascia && plug && acc;
+            bool sharedDone=wash==null || wash.AllDone;
+            bool blowerDone=circuit.Verified && place==Place.Fascia && plug && acc;
+            if (blowerDone && !celebratedCircuit) { celebratedCircuit=true; WorkshopAtmosphere.CelebrateStep(ribbons[0].position); }
+            bool verified=blowerDone && sharedDone;
             shift.SetVerified(verified);
             string goal,hint;
-            if (verified) { goal="Cabin airflow verified"; hint="The ribbon and motor responded at speeds 1, 2 and 3. Return to the desk."; }
-            else if (place==Place.Tray) { goal=circuit.Repaired?"Return the switch to the hatchback":"Take the switch to the test bench"; hint="Move using Stations. Lift the original module from the cart and seat it in the keyed opening."; }
+            if (verified)
+            {
+                goal=WorkshopLocale.Tr("Hatchback service complete","两厢车检修全部完成");
+                hint=WorkshopLocale.Tr("Exterior washed, wiper swapped, and speeds 1, 2 and 3 verified. Return to the desk to hand over.",
+                    "车身已冲洗、雨刷已更换，空调 1/2/3 档出风正常。点击交车回前台结账。");
+            }
+            else if (blowerDone && !sharedDone)
+            {
+                goal=WorkshopLocale.Tr(
+                    !wash.Clean ? "Rinse the exterior mud" : "Replace the worn front wiper",
+                    !wash.Clean ? "用高压水枪冲洗车身泥斑" : "更换前挡老化雨刷");
+                hint=WorkshopLocale.Tr(
+                    !wash.Clean ? "Grab the wash gun on your left and spray off the mud patches along the side." : "Point or reach at the worn amber wiper blade at the windscreen base to snap in a fresh blade.",
+                    !wash.Clean ? "拿起左侧挂架的高压水枪，扣扳机冲净车身侧面的泥斑。" : "瞄准或伸手点击前挡下沿的旧雨刷，即可换上新雨刷。");
+            }
+            else if (place==Place.Tray)
+            {
+                goal=circuit.Repaired
+                    ? WorkshopLocale.Tr("Return the switch to the hatchback","把开关装回两厢车")
+                    : WorkshopLocale.Tr("Take the switch to the test bench","把开关带到工作台测试");
+                hint=WorkshopLocale.Tr("Move using Stations. Lift the original module from the cart and seat it in the keyed opening.",
+                    "用工位键切换位置。从工具车拿起原开关模块并装入定位槽。");
+            }
             else if (place==Place.Rig)
             {
-                goal=circuit.Repaired?(circuit.BenchPassed?"Return the switch to the vehicle":"Retest the switch on the known load"):"Find the failing circuit";
-                hint=circuit.Repaired?"Close the lid, power the rig and pause at each detent. Turn supply off before returning the module to the tray.":
-                    "Power the rig and hold speed 2. Isolate the supply, lift the cover, then rub the dark centre track with the pencil tip.";
+                goal=circuit.Repaired
+                    ? (circuit.BenchPassed
+                        ? WorkshopLocale.Tr("Return the switch to the vehicle","将开关带回车辆装车")
+                        : WorkshopLocale.Tr("Retest the switch on the known load","在台架复测 1/2/3 档"))
+                    : WorkshopLocale.Tr("Find the failing circuit","排查二档断风触点");
+                hint=circuit.Repaired
+                    ? WorkshopLocale.Tr("Close the lid, power the rig and pause at each detent. Turn supply off before returning the module to the tray.",
+                        "合上盖板并打开台架电源，逐档停顿测试 1/2/3 档。测完后先断电，再放回工具车托盘。")
+                    : WorkshopLocale.Tr("Power the rig and hold speed 2. Isolate the supply, lift the cover, then rub the dark centre track with the pencil tip.",
+                        "打开台架电源停在 2 档复现断风；然后切断电源、掀开盖板，用清洁笔擦净发黑的中间铜触点。");
             }
-            else if (circuit.Repaired && (circuit.VerifiedBenchDetents&2)==0) { goal="Prove speed 2 on the known load"; hint="Isolate and transfer the switch to the rig. Power up and hold speed 2."; }
-            else if (circuit.Repaired) { goal="Check all three speeds in the car"; hint="Latch the harness, turn ACC on and twist the selector. Pause at each detent and watch the vent ribbon."; }
-            else { goal=acc?"Investigate the blower dropout":"Remove the isolated switch"; hint=acc?"Grip and twist the FAN knob through 1, 2 and 3. Watch the ribbon. Touch ACC to isolate the circuit.":"Press both amber tabs and the green plug latch. Grip the switch housing and put it in the cart tray."; }
-            shift.SetInstruction(goal,hint,Evidence());
+            else if (circuit.Repaired && (circuit.VerifiedBenchDetents&2)==0)
+            {
+                goal=WorkshopLocale.Tr("Prove speed 2 on the known load","在工作台验证二档恢复");
+                hint=WorkshopLocale.Tr("Isolate and transfer the switch to the rig. Power up and hold speed 2.",
+                    "先断电并将开关放上工作台测试座，通电后停在 2 档确认负载稳定。");
+            }
+            else if (circuit.Repaired)
+            {
+                goal=WorkshopLocale.Tr("Check all three speeds in the car","在车内逐档测试 1/2/3 档");
+                hint=WorkshopLocale.Tr("Latch the harness, turn ACC on and twist the selector. Pause at each detent and watch the vent ribbon.",
+                    "插回线束插头、打开 ACC 电源，依次拧动旋钮在 1/2/3 档停顿观察出风飘带。");
+            }
+            else
+            {
+                goal=acc
+                    ? WorkshopLocale.Tr("Investigate blower dropout (plus exterior wash & wiper)","排查鼓风机二档断风（兼做冲泥与雨刷）")
+                    : WorkshopLocale.Tr("Remove the isolated switch","拆下已断电的鼓风机开关");
+                hint=acc
+                    ? WorkshopLocale.Tr("Twist the FAN knob through 1, 2 and 3, then press ACC off. You can also rinse the mud patches and swap the worn wiper.",
+                        "抓握旋钮测试 1/2/3 档观察二档断风，然后按 ACC 断电。也可顺手拿左侧水枪冲泥、点击换雨刷。")
+                    : WorkshopLocale.Tr("Press both amber tabs and the green plug latch. Grip the switch housing and put it in the cart tray.",
+                        "按下两侧琥珀色卡扣和绿色插头锁扣，抓起开关放入工具车托盘。");
+            }
+            string ev=Evidence();
+            if(wash!=null)
+                ev+=(wash.Clean ? WorkshopLocale.Tr(" Mud rinsed."," 车身泥斑已冲净。") : "")+
+                    (wash.WiperDone ? WorkshopLocale.Tr(" Wiper replaced."," 雨刷已更换。") : "");
+            shift.SetInstruction(goal,hint,ev);
         }
         void RefreshReadoutLanguage()
         {

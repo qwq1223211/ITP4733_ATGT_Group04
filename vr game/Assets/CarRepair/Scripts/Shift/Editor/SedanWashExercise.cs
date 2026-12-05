@@ -20,9 +20,11 @@ namespace CarRepair.Editor
             var controller=InputSystem.AddDevice<XRSimulatedController>();
             InputSystem.SetDeviceUsage(controller,CommonUsages.LeftHand);
             bool toggle=shop.Player.ToggleGrab;
+            bool naturalDrop=shop.Player.NaturalDropTools;
             try
             {
                 shop.Player.ToggleGrab=false;
+                shop.Player.NaturalDropTools=false;
                 var gun=wash.Hook.GetComponentInChildren<WorkshopGrab>();
                 Require(gun && wash.Nozzle && !wash.GunHeld,"Gun should be on its wall hook.");
                 var hookPosition=gun.transform.position;
@@ -188,6 +190,7 @@ namespace CarRepair.Editor
             finally
             {
                 shop.Player.ToggleGrab=toggle;
+                shop.Player.NaturalDropTools=naturalDrop;
                 if (controller.added) InputSystem.RemoveDevice(controller);
             }
             yield return null;

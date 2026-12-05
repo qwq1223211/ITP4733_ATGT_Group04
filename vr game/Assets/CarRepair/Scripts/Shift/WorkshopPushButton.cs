@@ -71,7 +71,7 @@ namespace CarRepair
         protected override void OnSelectEntered(SelectEnterEventArgs args)
         {
             base.OnSelectEntered(args);
-            if (isActiveAndEnabled) Pressed?.Invoke();
+            if (isActiveAndEnabled) { WorkshopAtmosphere.PlayUiClick(); Pressed?.Invoke(); }
         }
     }
 }

@@ -95,6 +95,54 @@ namespace CarRepair.Editor
             cover.Bolts[0].Turn(true);
             Require(!cover.Verified, "Changing a cover bolt must invalidate the cover test.");
             Require(!cover.Inspect(), "The previous ignition run cannot verify a changed assembly.");
+
+            var shift = new ShiftRun();
+            Require(shift.CanBegin(0) && shift.CanBegin(1) && shift.CanBegin(2) && !shift.CanBegin(3),
+                "ShiftRun must expose exactly 3 selectable vehicles.");
+            Require(!shift.CanBuyUpgrade(ToolUpgrade.TurboWash) && !shift.BuyUpgrade(ToolUpgrade.TurboWash),
+                "Cannot buy upgrades with zero balance.");
+            int t0 = shift.Begin(0);
+            shift.Verify(t0, true);
+            Require(shift.Deliver(t0) && shift.HasDelivered(0) && shift.NextRecommendedJob == 1,
+                "Delivering vehicle 1 should advance recommendation to vehicle 2.");
+            int pay0 = shift.RecordPayout(0, 0);
+            Require(pay0 == 500 && shift.Balance == 500 && shift.HasAffordableUpgrade,
+                "Perfect first sedan should pay $420 + $80 bonus.");
+            Require(shift.BuyUpgrade(ToolUpgrade.TurboWash) && shift.HasUpgrade(ToolUpgrade.TurboWash) && shift.Balance == 340,
+                "Buying TurboWash ($160) must deduct balance and mark equipped.");
+            Require(!shift.BuyUpgrade(ToolUpgrade.TurboWash), "Duplicate upgrade purchase must be rejected.");
+            Require(shift.BuyUpgrade(ToolUpgrade.ProKit) && shift.Balance == 120,
+                "Buying ProKit ($220) must deduct balance.");
+            Require(shift.GoalUpgradesDone && shift.ClaimGoalBonuses() == 100 && shift.Balance == 220 && shift.ClaimGoalBonuses() == 0,
+                "Reaching 2 upgrades must award the $100 goal bonus exactly once.");
+            int t0Replay = shift.Begin(0);
+            shift.Verify(t0Replay, true);
+            Require(shift.Deliver(t0Replay) && !shift.LastDeliveryWasFirst,
+                "Replaying an already delivered car must flag LastDeliveryWasFirst=false.");
+            Require(shift.RecordPayout(0, 0, false) == 200,
+                "Replay payout must award practice bonus ($100 + $40 + $60 ProKit) instead of full contract fee.");
+            int t1 = shift.Begin(1);
+            shift.Verify(t1, true);
+            Require(shift.Deliver(t1) && shift.LastDeliveryWasFirst && shift.RecordPayout(1, 0, true) == 480,
+                "ProKit must add $60 specialist bonus to vehicle 2 ($340 + $80 + $60).");
+            Require(shift.GoalRevenueDone && shift.ClaimGoalBonuses() == 100,
+                "Crossing $1,000 total earned must award the revenue goal bonus.");
+            int t2 = shift.Begin(2);
+            shift.Verify(t2, true);
+            Require(shift.Deliver(t2) && shift.ShiftComplete && shift.CompletedCount == 3 && shift.GoalsCompletedCount == 3,
+                "Delivering all 3 vehicles must complete the shift and all 3 shift goals.");
+            shift.Reset();
+            Require(shift.Balance == 0 && shift.TotalEarned == 0 && shift.UpgradedCount == 0 && !shift.ShiftComplete,
+                "Shift reset must clear balance, total earned, deliveries and upgrades.");
+
+            // Verify cascading goal bonus: earning the Upgrade Goal (+$100) pushing TotalEarned >= $1000
+            // must immediately unlock and claim the Revenue Goal (+$100) in the same ClaimGoalBonuses() call.
+            int c0 = shift.Begin(0); shift.Verify(c0, true); shift.Deliver(c0); shift.RecordPayout(0, 0, true); // $500
+            int c1 = shift.Begin(1); shift.Verify(c1, true); shift.Deliver(c1); shift.RecordPayout(1, 0, true); // +$420 = $920
+            Require(shift.BuyUpgrade(ToolUpgrade.TurboWash) && shift.BuyUpgrade(ToolUpgrade.LedLamp),
+                "Should afford two upgrades ($160 + $140) after two deliveries.");
+            Require(shift.ClaimGoalBonuses() == 200 && shift.TotalEarned == 1120 && shift.GoalUpgradesDone && shift.GoalRevenueDone,
+                "Upgrade goal ($100) crossing $1,000 revenue target must cascade Revenue goal ($100) in one call.");
         }
 
         static void Require(bool passed, string reason)

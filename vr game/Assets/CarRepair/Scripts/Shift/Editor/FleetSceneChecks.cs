@@ -151,6 +151,12 @@ namespace CarRepair.Editor
             Call(job,"TurnSelector",26f); Call(job,"TickCircuit",1f);
             Require(circuit.Output && circuit.CarPassed,"All installed detents must run the actual blower.");
             Require(Field<Transform[]>(job,"ribbons")[0].localRotation!=Quaternion.identity,"Airflow must lift the physical vent ribbon.");
+            var wash=Field<object>(job,"wash");
+            if(wash!=null)
+            {
+                Require(!Verified(s),"Shared exterior wash and wiper must stay required before handover.");
+                Call(wash,"CompleteForCheck");
+            }
         }
         static void Detail(string file,Transform frame,Vector3 localEye,Vector3 localTarget,float fov)
         {
@@ -249,6 +255,12 @@ namespace CarRepair.Editor
             Call(job,"TickPressure",.01f);
             Require(tyreFilter.sharedMesh==fleet.roundTyre,"The repaired tyre must stay round at delivery height.");
             Press(axle,"Read installed pressure");
+            var wash=Field<object>(job,"wash");
+            if(wash!=null)
+            {
+                Require(!Verified(s),"Shared wheel-arch mud rinse must stay required before handover.");
+                Call(wash,"CompleteForCheck");
+            }
             Require(Verified(s),"The fitted gauge must read the original tested tyre.");
             s.GoTo(ServiceStation.Lift); Press(pendant,"WHEEL lift stop");
             Require(!Verified(s),"Lifting a signed van must invalidate the fitted reading.");

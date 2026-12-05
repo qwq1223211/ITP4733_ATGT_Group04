@@ -79,7 +79,7 @@ namespace CarRepair.Editor
             var tracks=UnityEngine.Object.FindObjectsOfType<MeshRenderer>().Where(r=>r.name.StartsWith("Wheel track",StringComparison.OrdinalIgnoreCase)).Select(r=>r.bounds).ToArray();
             if(tracks.Length==0)throw new InvalidDataException("No installed wheel tracks to verify against the radiator stand.");
             report.standToTrackMm=Nearest(stands,tracks);report.standToCartMm=Nearest(stands,cart);
-            report.standToDrainMm=Nearest(stands,new[]{new Bounds(car.Point(new Vector3(.380f,.748f,2.08f)),Vector3.one*.064f)});
+            report.standToDrainMm=Nearest(stands,new[]{new Bounds(car.Point(new Vector3(.345f,.755f,1.825f)),Vector3.one*.032f)});
             foreach(var pad in stand.GetComponentsInChildren<MeshRenderer>().Where(r=>r.name=="Rubber saddle")){
                 var b=pad.bounds;var p=new Vector3(b.center.x,b.max.y,b.center.z);
                 report.lowerTankToPadMm.Add(TankGap(car.Part("Radiator").GetComponent<MeshFilter>(),p,car.Frame.up));

@@ -5,6 +5,7 @@ using UnityEngine;
 namespace CarRepair
 {
     /// <summary>Workshop bindings on an instance of the signed-off car. All service coordinates are vehicle metres.</summary>
+    [ExecuteAlways]
     public sealed class AshfordServiceCar : MonoBehaviour
     {
         struct Binding
@@ -153,6 +154,7 @@ namespace CarRepair
             }
             bonnetLip=FitBonnetTrim("Bonnet edge return",HoodPivot,vertices,uv,bindings["HoodMoving"].renderer.sharedMaterial);
             bonnetLipMesh=bonnetLip.GetComponent<MeshFilter>().sharedMesh;
+            WorkshopToolModels.BuildHoodUndersideLiner(bonnetLip,HoodPivot);
             FitBonnetSeal();
         }
 
@@ -208,9 +210,26 @@ namespace CarRepair
 
         void OnDestroy()
         {
+            if(!Application.isPlaying) return;
             if(bonnetLipMesh) Destroy(bonnetLipMesh);
             if(bonnetSealMesh) Destroy(bonnetSealMesh);
         }
+
+#if UNITY_EDITOR
+        void OnEnable()
+        {
+            if(!Application.isPlaying) HideHoodRelease();
+        }
+        void OnValidate()
+        {
+            if(!Application.isPlaying) HideHoodRelease();
+        }
+        void HideHoodRelease()
+        {
+            foreach(var r in GetComponentsInChildren<MeshRenderer>(true))
+                if(r.name=="HoodRelease" && r.enabled) r.enabled=false;
+        }
+#endif
 
 
         public Vector3 HoodPoint(Vector3 closed) =>

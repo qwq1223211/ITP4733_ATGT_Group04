@@ -197,10 +197,10 @@ namespace CarRepair
                 transform.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
                 return;
             }
-            // A wash handle is vertical: mirror the palm around the barrel axis,
-            // while the index finger reaches forward to the trigger.
-            var rotation = Tool.rotation * (SprayGrip ? Quaternion.Euler(0,0,-90f*side) : Quaternion.Euler(0,90f*side,0));
-            var gripCenter = SprayGrip ? new Vector3(0,-.041f,.034f) : new Vector3(0,-.032f,.040f);
+            // Align the virtual wrist straight along the tool handle (thumb up, palm inward, tool forward)
+            // so the wash gun, ratchet and lamp all match the natural real-controller grip without 90-degree wrist twist.
+            var rotation = Tool.rotation * Quaternion.Euler(0,0,-90f*side);
+            var gripCenter = SprayGrip ? new Vector3(0,-.041f,.034f) : new Vector3(0,-.034f,.022f);
             transform.SetPositionAndRotation(Tool.position - rotation*gripCenter,rotation);
         }
 

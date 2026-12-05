@@ -13,8 +13,8 @@ namespace CarRepair
         public bool HoodOpen => Engine && Engine.IsOpen;
         // The grille contact is unavailable until the cabin lever releases the primary latch.
         internal Transform HoodCue => latch == Latch.Primary
-            ? (cabinGrip.isActiveAndEnabled ? cabinGrip.transform : (guidance ? guidance.DriverDoorContact : null))
-            : (catchGrip.isActiveAndEnabled ? Car.Part("HoodRelease") : (latch == Latch.Unlatched && lip.isActiveAndEnabled ? lip.transform : null));
+            ? (cabinGrip && cabinGrip.isActiveAndEnabled ? cabinGrip.transform : (guidance ? guidance.DriverDoorContact : null))
+            : (catchGrip && catchGrip.isActiveAndEnabled ? Car.Part("HoodRelease") : (latch == Latch.Unlatched && lip && lip.isActiveAndEnabled ? lip.transform : null));
         public override bool CanTravel => !movingHood && !(Wash && Wash.GunHeld) &&
             !(Wiper && Wiper.HoldingBlade) && !(Engine && Engine.BusyHands);
         public override Transform HoodTarget => latch == Latch.Unlatched ? lip.transform : catchGrip.transform;
@@ -59,7 +59,7 @@ namespace CarRepair
         };
         enum Latch { Primary, Safety, Unlatched }
         // With the approved hinge and slide, 1.15 degrees raises the front lift point by 22.45 mm.
-        const float PopAngle=1.15f, CabinPull=.030f, CatchPull=.025f, ClosePull=.095f, FullOpen=62f;
+        const float PopAngle=1.15f, CabinPull=.020f, CatchPull=.016f, ClosePull=.095f, FullOpen=62f;
         MechanicalGrip cabinGrip, catchGrip, lip;
         Transform cabinLever;
         Latch latch;
@@ -92,11 +92,13 @@ namespace CarRepair
                 }
             }
             Car.FitBonnetLip();
+            // Hide the protruding grille safety rod and open directly from the front edge like a shop-prepped bay car.
+            Car.Visible("HoodRelease",false);
+            latch=Latch.Unlatched;
             shop.Player.SetFirstSedanTools(true);
             sound=Car.GetComponent<PartAudio>();
             catchGrip=Handle("Hood safety catch",Car.Point(AshfordServiceCar.CatchTab),new Vector3(.13f,.055f,.085f));
-            FitCabinLever();
-            lip=Handle("Hood leading edge",Car.HoodPoint(AshfordServiceCar.LiftGrip),new Vector3(.27f,.07f,.085f));
+            lip=Handle("Hood leading edge",Car.HoodPoint(AshfordServiceCar.LiftGrip),new Vector3(.36f,.09f,.11f));
             lip.gameObject.SetActive(true);
             Engine=Node(transform,"On-car engine service",Vector3.zero).AddComponent<SedanEngineService>();
             Engine.Build(shop);
@@ -108,6 +110,13 @@ namespace CarRepair
             guidance=gameObject.AddComponent<AshfordFirstTicketGuidance>();
             guidance.Build(this,shop);
             gameObject.AddComponent<WorkshopCartBatches>().Build(shop.Cart);
+            ApplyUpgrades(shop.Run);
+        }
+
+        internal void ApplyUpgrades(ShiftRun run)
+        {
+            Wash?.ApplyUpgrades(run);
+            Engine?.ApplyUpgrades(run);
         }
 
         public static bool IsWheelTrack(string item) => item=="Wheel track" ||
@@ -202,13 +211,16 @@ namespace CarRepair
 
         void WorkHood()
         {
-            bool cabinReach=latch==Latch.Primary && guidance.DriverDoorAccessible;
-            if(cabinReach!=cabinGrip.gameObject.activeSelf) cabinGrip.gameObject.SetActive(cabinReach);
+            if(cabinGrip)
+            {
+                bool cabinReach=latch==Latch.Primary && guidance.DriverDoorAccessible;
+                if(cabinReach!=cabinGrip.gameObject.activeSelf) cabinGrip.gameObject.SetActive(cabinReach);
+            }
             if(shop.PanelOpen || shop.Player.Suspended)
             {
                 operatingHand=refusedCloseHand=null;
                 Car.ReleaseCatch(0);
-                cabinLever.position=cabinGrip.transform.position;
+                if(cabinLever && cabinGrip) cabinLever.position=cabinGrip.transform.position;
                 return;
             }
             if(HoodOpen && !closing)
@@ -249,21 +261,33 @@ namespace CarRepair
                 Car.SetHood(hoodAngle);
                 lip.transform.position=Car.HoodPoint(AshfordServiceCar.LiftGrip);
                 if(hoodAngle>0) return;
-                latch=Latch.Primary;
+                latch=Latch.Unlatched;
                 closing=false;
                 lockedRattle=0;
                 lockedTugged=false;
                 lip.gameObject.SetActive(true);
                 catchGrip.gameObject.SetActive(false);
                 Car.ReleaseCatch(0);
+                WorkshopAtmosphere.PlayHoodClunk();
+                if(Engine && Engine.Complete)
+                {
+                    WorkshopAtmosphere.PlayEngineStartHealthy();
+                    WorkshopAtmosphere.CelebrateStep(Car.Point(AshfordServiceCar.LiftGrip));
+                }
                 return;
             }
             if(hoodAngle>=FullOpen)
             {
+                bool wasSupporting = support < 1f;
                 support=Mathf.MoveTowards(support,1f,Time.deltaTime*4f);
                 Car.SetStay(support);
                 if(support>=1f)
                 {
+                    if(wasSupporting)
+                    {
+                        WorkshopAtmosphere.PlayHoodClunk();
+                        shop.Player.Pulse(Car.Part("HoodPropRod"),.24f,.045f);
+                    }
                     Engine.Open();
                     lip.gameObject.SetActive(true);
                 }
@@ -313,15 +337,15 @@ namespace CarRepair
                 }
                 else
                 {
-                    hoodAngle=Mathf.Clamp(angleAtGrip+Vector3.Dot(travel,Car.Frame.up)*220f,PopAngle,FullOpen);
-                    assisted=hoodAngle>=32f;
+                    hoodAngle=Mathf.Clamp(angleAtGrip+Vector3.Dot(travel,Car.Frame.up)*220f,0f,FullOpen);
+                    assisted=hoodAngle>=12f;
                 }
             }
             else
             {
                 operatingHand=null;
                 if(latch==Latch.Safety) { Car.ReleaseCatch(0); return; }
-                hoodAngle=Mathf.MoveTowards(hoodAngle,PopAngle,Time.deltaTime*55f);
+                hoodAngle=Mathf.MoveTowards(hoodAngle,0f,Time.deltaTime*55f);
             }
             Car.SetHood(hoodAngle);
             lip.transform.position=Car.HoodPoint(AshfordServiceCar.LiftGrip);
@@ -329,6 +353,31 @@ namespace CarRepair
             assisted=false;
             operatingHand=null;
             lip.gameObject.SetActive(false);
+        }
+
+        internal string NextGoalSummary()
+        {
+            if (Wash == null || Engine == null || Wiper == null) return "";
+            int done = (Wash.Clean ? 1 : 0) + (Wiper.Complete ? 1 : 0) + (Engine.FilterFitted ? 1 : 0) +
+                (Engine.LampTested ? 1 : 0) + (Engine.RadiatorRefitted && Engine.ShieldTight ? 1 : 0);
+            if (done >= 5)
+                return WorkshopLocale.Tr("✓ 5/5 DONE — Press HAND OVER below", "✓ 5/5 全部完成 — 点击下方「交车」结账");
+            if (!Wash.Clean)
+            {
+                int pct = Mathf.Clamp(Mathf.RoundToInt(Wash.WashCoverage * 100f), 0, 99);
+                return pct == 0
+                    ? WorkshopLocale.Tr($"[{done}/5] Wash body (Left stick walks · Gun on right)", $"[{done}/5] 清洗车身 · 左摇杆移动 · 水枪在右侧")
+                    : WorkshopLocale.Tr($"[{done}/5] Wash body ({pct}%) — Gun on right", $"[{done}/5] 清洗车身 ({pct}%) · 水枪在右侧");
+            }
+            if (!HoodOpen && (!Engine.FilterFitted || !Engine.LampTested || !Engine.RadiatorRefitted || !Engine.ShieldTight))
+                return WorkshopLocale.Tr($"[{done}/5] Lift front hood edge to open bay", $"[{done}/5] 直接抬起引擎盖前缘");
+            if (!Engine.FilterFitted)
+                return WorkshopLocale.Tr($"[{done}/5] Air filter: unclip & swap element", $"[{done}/5] 空气滤芯：开卡扣换新滤芯");
+            if (!Engine.LampTested)
+                return WorkshopLocale.Tr($"[{done}/5] Left headlamp: swap bulb & plug", $"[{done}/5] 左前灯：拆螺母换灯泡并插回");
+            if (!Engine.RadiatorRefitted || !Engine.ShieldTight)
+                return WorkshopLocale.Tr($"[{done}/5] Cooling: drain, service radiator & refill", $"[{done}/5] 冷却水箱：排液拆装并回注");
+            return WorkshopLocale.Tr($"[{done}/5] Wiper: swap worn blade on glass", $"[{done}/5] 雨刷：更换前挡老化雨刷");
         }
 
         void Update()

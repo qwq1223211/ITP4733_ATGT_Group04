@@ -284,9 +284,14 @@ namespace CarRepair.Editor
             Require(shop && !shop.Paused && shop.gameObject.scene.path==WorkshopMainMenu.WorkshopPath,
                 "Start did not enter the normal unpaused workshop scene.");
             if(MenuOnly) yield break;
-            var job=(FirstSedanJob)shop.ActiveJob;
+            Require(shop.AtDeskIntake,
+                "Entering workshop did not open the service desk computer intake page.");
             eye=shop.Player.Head.GetComponent<Camera>();
             eye.aspect=1.5f;
+            Capture("04-desk-intake",eye);
+            shop.AcceptSelectedJob();
+            yield return new WaitForSecondsRealtime(.6f);
+            var job=(FirstSedanJob)shop.ActiveJob;
             if(ProbeArrival)
             {
                 yield return WorkshopArrivalProfile.Run(shop,eye);
@@ -314,8 +319,8 @@ namespace CarRepair.Editor
                 eye.transform.localRotation=pose;
                 shop.ShowHint();
                 yield return new WaitForSecondsRealtime(.45f);
-                Require(job.GetComponentsInChildren<TextMeshPro>().Any(t=>t.name=="Service action" && t.text.Contains("door")),
-                    "Requesting help at the closed hood did not find the driver door.");
+                Require(job.GetComponentsInChildren<TextMeshPro>().Any(t=>t.name=="Service action" && t.text.Contains("front edge")),
+                    "Requesting help at the closed hood did not guide the player to lift the hood.");
                 Capture("11-requested-hood-cue",eye);
             }
 
@@ -410,8 +415,12 @@ namespace CarRepair.Editor
                 yield return Click(controller,menu,"Start shift");
                 yield return new WaitForSecondsRealtime(1.05f);
                 var shop=Object.FindObjectOfType<WorkshopShift>();
-                Require(shop && shop.ActiveJob is FirstSedanJob && !shop.Paused,
-                    "The tracked seated entry failed to open a live ticket.");
+                Require(shop && shop.Station==ServiceStation.Desk && !shop.Paused,
+                    "The tracked seated entry failed to open the desk computer.");
+                shop.AcceptSelectedJob();
+                yield return new WaitForSecondsRealtime(.6f);
+                Require(shop.ActiveJob is FirstSedanJob && !shop.Paused,
+                    "Accepting the first ticket from tracked seated entry failed to open a live ticket.");
                 var eye=shop.Player.Head.GetComponent<Camera>();
                 eye.aspect=1.5f;
                 Require(Mathf.Abs(eye.transform.position.y-1.18f)<.02f,
@@ -702,11 +711,10 @@ namespace CarRepair.Editor
                     "The shift confirmation did not leave the replay and handover intact.");
                 yield return Click(right,eye,"Restart shift",space);
                 yield return new WaitForSecondsRealtime(.6f);
-                var initial=shop.ActiveJob as FirstSedanJob;
-                Require(initial && initial!=replacement && !initial.HoodOpen && !initial.Wiper.Complete &&
-                    !shop.Paused && run.Job==0 && run.CompletedCount==0 && !run.HasDelivered(0) &&
-                    receipts.All(string.IsNullOrEmpty),"Confirmed shift restart did not return to a fresh first vehicle.");
-                Record("Restart buttons: off-hand hover, one click and both cancellations preserved the wiper and prior handover. Job confirmation reset only current work; shift confirmation cleared the handover and returned to the first closed vehicle.");
+                Require(!shop.ActiveJob && shop.AtDeskIntake &&
+                    !shop.Paused && run.CompletedCount==0 && !run.HasDelivered(0) && run.Balance==0 &&
+                    receipts.All(string.IsNullOrEmpty),"Confirmed shift restart did not return to a fresh desk computer intake.");
+                Record("Restart buttons: off-hand hover, one click and both cancellations preserved the wiper and prior handover. Job confirmation reset only current work; shift confirmation cleared the handover and returned to the desk intake computer.");
             }
             finally { InputSystem.RemoveDevice(left); }
 

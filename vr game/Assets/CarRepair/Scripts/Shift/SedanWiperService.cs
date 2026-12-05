@@ -83,14 +83,18 @@ namespace CarRepair
             usedStockLabel=WorkshopMenuStyle.StockLabel(tray,new Vector3(.055f,-.0068f,-.201f),.016f,-90f);
             WorkshopLocale.Changed+=RefreshStockLabel;
             RefreshStockLabel();
-            worn=Blade("Worn wiper blade");
-            spare=Blade("Replacement wiper blade");
+            worn=Blade("Worn wiper blade",true);
+            spare=Blade("Replacement wiper blade",false);
             DockOnCart(spare,0);
             worn.CanGrab=()=>step==Step.Remove && Working;
             spare.CanGrab=()=>step==Step.Fit && Working;
             key=Box(transform,"Wiper control",Vector3.zero,new Vector3(.06f,.032f,.046f),Amber);
+            key.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            key.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
             Button(key,Operate);
             sweepKey=Box(transform,"Wiper sweep test",Vector3.zero,new Vector3(.060f,.025f,.045f),TestBlue);
+            sweepKey.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            sweepKey.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
             sweepKey.transform.SetPositionAndRotation(car.Point(new Vector3(.604f,1.026f,.818f)),car.Frame.rotation);
             Button(sweepKey,Test);
             BuildStreaks();
@@ -138,10 +142,14 @@ namespace CarRepair
             Destroy(projector);
         }
 
-        WorkshopGrab Blade(string title)
+        WorkshopGrab Blade(string title,bool isWorn)
         {
             var item=Node(mount,title,Vector3.zero);
-            car.CopyVisual("Wiper16Blade",item.transform);
+            var meshRenderer=car.CopyVisual("Wiper16Blade",item.transform);
+            // Visually distinguish sun-faded weathered rubber (worn) from deep fresh graphite black (spare).
+            var tint=new MaterialPropertyBlock();
+            tint.SetColor("_BaseColor",isWorn ? new Color(.56f,.46f,.36f) : new Color(.14f,.16f,.18f));
+            meshRenderer.SetPropertyBlock(tint);
             var shape=item.AddComponent<BoxCollider>();
             shape.size=new Vector3(.35f,.035f,.042f);
             var grab=Grab(item,OnBladeReleased);
@@ -160,9 +168,9 @@ namespace CarRepair
             if(!Working) return;
             switch(step)
             {
-                case Step.Lift: SetArm(LiftAxis,43); step=Step.Clip; break;
-                case Step.Clip: step=Step.Remove; break;
-                case Step.Lower: SetArm(LiftAxis,0); step=Step.Test; break;
+                case Step.Lift: SetArm(LiftAxis,43); step=Step.Clip; WorkshopAtmosphere.PlayUiClick(); break;
+                case Step.Clip: step=Step.Remove; WorkshopAtmosphere.PlayRatchetClick(); break;
+                case Step.Lower: SetArm(LiftAxis,0); step=Step.Test; WorkshopAtmosphere.PlayHoodClunk(); break;
                 default: return;
             }
             shop.Player.Pulse(mount,.20f,.045f);
@@ -181,19 +189,28 @@ namespace CarRepair
                 }
                 else worn.Dock(mount,Vector3.zero,Quaternion.identity);
             }
-            else if(step==Step.Fit && distance<.095f && Quaternion.Angle(part.transform.rotation,mount.rotation)<35f)
+            else if(step==Step.Fit)
             {
-                spare.Dock(mount,Vector3.zero,Quaternion.identity);
-                ((FirstSedanJob)shop.ActiveJob).ClearPartFeedback(mount);
-                shop.Player.Pulse(mount,.28f,.05f);
-                step=Step.Lower;
+                shop.RecordInstallAttempt();
+                float angle=Quaternion.Angle(part.transform.rotation,mount.rotation);
+                if(distance<.115f && (angle<55f || angle>125f))
+                {
+                    spare.Dock(mount,Vector3.zero,Quaternion.identity);
+                    ((FirstSedanJob)shop.ActiveJob).ClearPartFeedback(mount);
+                    shop.Player.Pulse(mount,.28f,.05f);
+                    step=Step.Lower;
+                }
+                else
+                {
+                    DockOnCart(spare,0);
+                    if(Working)
+                        ((FirstSedanJob)shop.ActiveJob).ReportPartFeedback(mount,
+                            "Blade returned. Align it with the clip.","雨刷片已归位。请对准卡扣。");
+                }
             }
             else
             {
                 DockOnCart(spare,0);
-                if(Working && step==Step.Fit)
-                    ((FirstSedanJob)shop.ActiveJob).ReportPartFeedback(mount,
-                        "Blade returned. Align it with the clip.","雨刷片已归位。请对准卡扣。");
             }
             Refresh();
         }
@@ -235,7 +252,11 @@ namespace CarRepair
             SetArm(SweepAxis,0);
             MoveCompanion(0);
             step=fitted ? Step.Done : Step.Lift;
-            if(fitted) checkedUntil=Time.unscaledTime+6f;
+            if(fitted)
+            {
+                checkedUntil=Time.unscaledTime+6f;
+                WorkshopAtmosphere.CelebrateStep(mount.position);
+            }
             Refresh();
         }
         void MoveCompanion(float angle)
