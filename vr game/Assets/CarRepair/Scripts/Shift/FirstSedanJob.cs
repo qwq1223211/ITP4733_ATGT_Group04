@@ -36,9 +36,11 @@ namespace CarRepair
             Engine.CoolingTarget ? Engine.CoolingTarget : Engine.Complete && !Wiper.Complete ? Wiper.Target : InspectTarget;
         public override bool ShowBenchInspection => false;
         internal void RequestGuidance() => guidance?.RequestGuidance();
-        internal static string RepairSummary => WorkshopLocale.Tr(
-            "Left lamp works. Filter replaced. Cooling system serviced. Wiper tested. Car washed.",
-            "左灯已恢复。空气滤芯已更换。冷却系统已检修。雨刷已测试。车身已清洗。");
+        internal void ReportPartFeedback(Transform anchor,string english,string chinese) =>
+            guidance?.Report(anchor,english,chinese);
+        internal void ClearPartFeedback(Transform anchor) => guidance?.ClearFeedback(anchor);
+        internal const string RepairSummary =
+            "Left lamp works. Filter replaced. Cooling system serviced. Wiper tested. Car washed.";
         internal bool IsDoorWalkProxy(Collider shape) => guidance && guidance.IsDoorWalkProxy(shape);
         internal BoxCollider ChassisWalkProxy { get; private set; }
         internal Vector3 AllowWalkEscape(Vector3 lower,Vector3 upper,float radius,Vector3 step)
@@ -48,8 +50,8 @@ namespace CarRepair
             return guidance.AllowDoorEscape(lower,upper,radius,step);
         }
 
-        internal enum HoodStep { DriverDoor, CabinRelease, SafetyCatch, Lift, Done }
-        internal HoodStep CurrentHoodStep => firstHoodOpened ? HoodStep.Done : latch switch
+        internal enum HoodStep { DriverDoor, CabinRelease, SafetyCatch, Lift }
+        internal HoodStep HoodLatchStep => latch switch
         {
             Latch.Primary => guidance.DriverDoorAccessible ? HoodStep.CabinRelease : HoodStep.DriverDoor,
             Latch.Safety => HoodStep.SafetyCatch,
@@ -57,18 +59,18 @@ namespace CarRepair
         };
         enum Latch { Primary, Safety, Unlatched }
         // With the approved hinge and slide, 1.15 degrees raises the front lift point by 22.45 mm.
-        const float PopAngle=1.15f, CabinPull=.030f, CatchPull=.025f, FullOpen=62f;
+        const float PopAngle=1.15f, CabinPull=.030f, CatchPull=.025f, ClosePull=.095f, FullOpen=62f;
         MechanicalGrip cabinGrip, catchGrip, lip;
         Transform cabinLever;
         Latch latch;
         PartAudio sound;
         Vector3 gripStart;
-        Transform operatingHand;
+        Transform operatingHand, refusedCloseHand;
+        bool refusedCloseReported;
         float hoodAngle, angleAtGrip, support, lockedRattle;
         bool popping, assisted, closing, verified, lockedTugged;
         AshfordFirstTicketGuidance guidance;
         readonly System.Collections.Generic.List<GameObject> parkedLiftParts=new();
-        bool firstHoodOpened;
         bool movingHood => popping || assisted || closing || operatingHand || (hoodAngle >= FullOpen && support < 1);
 
         public override void Begin(WorkshopShift owner,bool guided)
@@ -81,6 +83,7 @@ namespace CarRepair
             var lift=shop.Cart.parent.Find("VehicleLift");
             if(lift)
             {
+                HideLegacyLiftMasts(lift);
                 foreach(var piece in lift.GetComponentsInChildren<Transform>())
                 {
                     if(IsWheelTrack(piece.name) || (!piece.GetComponent<Renderer>() && !piece.GetComponent<Collider>())) continue;
@@ -92,9 +95,7 @@ namespace CarRepair
             shop.Player.SetFirstSedanTools(true);
             sound=Car.GetComponent<PartAudio>();
             catchGrip=Handle("Hood safety catch",Car.Point(AshfordServiceCar.CatchTab),new Vector3(.13f,.055f,.085f));
-            var leverPosition=Car.Point(new Vector3(-.63f,.782f,.543f));
-            cabinGrip=Handle("Cabin hood release",leverPosition,new Vector3(.096f,.072f,.082f));
-            FitCabinLever(leverPosition);
+            FitCabinLever();
             lip=Handle("Hood leading edge",Car.HoodPoint(AshfordServiceCar.LiftGrip),new Vector3(.27f,.07f,.085f));
             lip.gameObject.SetActive(true);
             Engine=Node(transform,"On-car engine service",Vector3.zero).AddComponent<SedanEngineService>();
@@ -106,23 +107,32 @@ namespace CarRepair
             Wash.Build(shop,Car);
             guidance=gameObject.AddComponent<AshfordFirstTicketGuidance>();
             guidance.Build(this,shop);
+            gameObject.AddComponent<WorkshopCartBatches>().Build(shop.Cart);
         }
 
         public static bool IsWheelTrack(string item) => item=="Wheel track" ||
             item.StartsWith("Wheel track.",System.StringComparison.Ordinal);
 
-        void FitCabinLever(Vector3 position)
+        void FitCabinLever()
         {
-            var mount=Box(transform,"Hood release bezel",Vector3.zero,new Vector3(.068f,.030f,.016f),new Color32(36,33,33,255));
+            // Sampled on the driver-side lower dash of the installed Ashford64.
+            var surface=Car.Point(new Vector3(-.668f,.778f,.56082f));
+            var outward=Car.Frame.TransformDirection(new Vector3(-.14073f,-.11156f,-.98374f));
+            var rotation=Quaternion.LookRotation(-outward,Car.Frame.up);
+            var position=surface+outward*.017f;
+            cabinGrip=Handle("Cabin hood release",position,new Vector3(.070f,.052f,.050f));
+            cabinGrip.transform.rotation=rotation;
+
+            var mount=Box(transform,"Hood release bezel",Vector3.zero,new Vector3(.018f,.022f,.010f),new Color32(36,33,33,255));
             mount.GetComponent<Collider>().enabled=false;
-            mount.transform.SetPositionAndRotation(position+Car.Frame.forward*.009f,Car.Frame.rotation);
+            mount.transform.SetPositionAndRotation(surface+outward*.004f,rotation);
             cabinLever=Node(transform,"Cabin release lever",Vector3.zero).transform;
-            cabinLever.SetPositionAndRotation(position,Car.Frame.rotation);
-            var paddle=Box(cabinLever,"Finger grip",Vector3.zero,new Vector3(.063f,.026f,.017f),new Color32(69,61,58,255));
+            cabinLever.SetPositionAndRotation(position,rotation);
+            var paddle=Box(cabinLever,"Finger grip",Vector3.zero,new Vector3(.058f,.026f,.017f),new Color32(90,79,70,255));
             paddle.GetComponent<Collider>().enabled=false;
             var mark=Node(cabinLever,"Bonnet release pictogram",new Vector3(0f,0f,-.009f)).AddComponent<LineRenderer>();
             mark.useWorldSpace=false;
-            mark.widthMultiplier=.00115f;
+            mark.widthMultiplier=.0015f;
             mark.sharedMaterial=Finish(new Color32(205,194,174,255));
             mark.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
             mark.positionCount=7;
@@ -196,18 +206,36 @@ namespace CarRepair
             if(cabinReach!=cabinGrip.gameObject.activeSelf) cabinGrip.gameObject.SetActive(cabinReach);
             if(shop.PanelOpen || shop.Player.Suspended)
             {
-                operatingHand=null;
+                operatingHand=refusedCloseHand=null;
                 Car.ReleaseCatch(0);
                 cabinLever.position=cabinGrip.transform.position;
                 return;
             }
             if(HoodOpen && !closing)
             {
-                if(Engine.BusyHands || !Engine.CanCloseHood || !lip.Read(shop.Player,out var palm))
-                { operatingHand=null; return; }
+                if(Engine.BusyHands || !lip.Read(shop.Player,out var palm))
+                { operatingHand=refusedCloseHand=null; return; }
+                if(!Engine.CanCloseHood)
+                {
+                    operatingHand=null;
+                    if(refusedCloseHand!=lip.Hand)
+                    {
+                        refusedCloseHand=lip.Hand;
+                        gripStart=palm;
+                        refusedCloseReported=false;
+                    }
+                    if(!refusedCloseReported && Vector3.Dot(palm-gripStart,Car.Frame.up)<=-ClosePull)
+                    {
+                        ReportPartFeedback(lip.transform,"Finish cooling service before closing.","完成冷却检修后再关盖");
+                        refusedCloseReported=true;
+                    }
+                    return;
+                }
+                refusedCloseHand=null;
                 if(operatingHand!=lip.Hand)
                 { operatingHand=lip.Hand; gripStart=palm; }
-                if(Vector3.Dot(palm-gripStart,Car.Frame.up)>-.095f) return;
+                if(Vector3.Dot(palm-gripStart,Car.Frame.up)>-ClosePull) return;
+                ClearPartFeedback(lip.transform);
                 Engine.Close();
                 operatingHand=null;
                 closing=true;
@@ -237,7 +265,6 @@ namespace CarRepair
                 if(support>=1f)
                 {
                     Engine.Open();
-                    firstHoodOpened=true;
                     lip.gameObject.SetActive(true);
                 }
                 return;
@@ -307,7 +334,7 @@ namespace CarRepair
         void Update()
         {
             if(!shop || shop.ActiveJob!=this) return;
-            if(shop.Paused) { operatingHand=null; return; }
+            if(shop.Paused) { operatingHand=refusedCloseHand=null; return; }
             WorkHood();
             bool complete=Wash.Clean && Engine.Complete && Wiper.Complete;
             if(verified!=complete)
@@ -321,6 +348,7 @@ namespace CarRepair
         {
             foreach(var part in parkedLiftParts) if(part) part.SetActive(true);
             parkedLiftParts.Clear();
+            RestoreLegacyLiftMasts();
             if(Car) { Car.SetStay(0); Car.SetHood(0); Car.ReleaseCatch(0); }
             if(shop && shop.Player) shop.Player.SetFirstSedanTools(false);
         }

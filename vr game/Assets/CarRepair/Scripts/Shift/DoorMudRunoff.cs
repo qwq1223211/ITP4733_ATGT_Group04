@@ -35,7 +35,7 @@ namespace CarRepair
             Upload();
         }
 
-        internal void Loosen(Vector3 point,float radius,SedanMud.SurfaceSample[] surface,int width,int height,int depth)
+        internal void Loosen(Vector3 point,float radius,SedanMud.SurfaceSample[] surface,int width,int height,int depth,Vector3 cell)
         {
             Vector3 at=point-volume.min;
             int side=point.x>volume.center.x ? 1 : 0;
@@ -44,6 +44,7 @@ namespace CarRepair
             int last=Mathf.Clamp(Mathf.CeilToInt((at.z+radius)*Columns/volume.size.z),0,Columns-1);
             int bottom=Mathf.Clamp(Mathf.FloorToInt((at.y-radius)*Rows/volume.size.y),0,Rows-1);
             int top=Mathf.Clamp(Mathf.CeilToInt((at.y+radius)*Rows/volume.size.y),0,Rows-1);
+            float radiusSquared=radius*radius;
             for(int col=first;col<=last;col++)
             {
                 float dz=((col+.5f)*volume.size.z/Columns-at.z)/radius;
@@ -55,11 +56,13 @@ namespace CarRepair
                     float weight=1-dy*dy-dz*dz;
                     if(weight<=0) continue;
                     int y=(int)((row+.5f)*height/Rows);
-                    float remaining=1-surface[hitX+width*(y+height*z)].clean/255f;
+                    var voxel=new Vector3((hitX+.5f)*cell.x,(y+.5f)*cell.y,(z+.5f)*cell.z);
+                    int previous=surface[hitX+width*(y+height*z)].clean;
+                    // Only soil lifted by this spray can enter the runoff.
+                    float removed=(SedanMud.RinseValue(at-voxel,radiusSquared)-previous)/255f;
                     int i=(side*Rows+row)*Columns+col;
-                    // The jet clears its centre. Most suspended dirt gathers at its lower rim.
                     float rim=Mathf.Clamp01(1-Mathf.Abs(dy+.60f)*1.7f);
-                    float pickup=remaining*Mathf.Min(1,weight*4)*(.74f+.72f*rim)*(.34f+.82f*lane[channel]);
+                    float pickup=removed*Mathf.Min(1,weight*4)*(.74f+.72f*rim)*(.34f+.82f*lane[channel]);
                     if(pickup<.008f) continue;
                     sediment[i]=Mathf.Min(1,sediment[i]+pickup);
                     active[channel]=true;

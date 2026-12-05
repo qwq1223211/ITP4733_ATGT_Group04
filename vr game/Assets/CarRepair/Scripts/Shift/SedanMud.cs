@@ -134,20 +134,20 @@ namespace CarRepair
                 normal=toClosed.MultiplyVector(normal).normalized;
             }
             if(!Clean && Mathf.Abs(normal.x)>.63f && Mathf.Abs(point.x-volume.center.x)>volume.extents.x*.68f)
-                runoff.Loosen(point,radius,surface,Width,Height,Depth);
+                runoff.Loosen(point,radius,surface,Width,Height,Depth,cell);
             Vector3 p = point - volume.min;
             int Axis(float distance,float spacing,int size) => Mathf.Clamp(Mathf.FloorToInt(distance/spacing),0,size-1);
             int x0 = Axis(p.x-radius,cell.x,Width), x1 = Axis(p.x+radius,cell.x,Width);
             int y0 = Axis(p.y-radius,cell.y,Height), y1 = Axis(p.y+radius,cell.y,Height);
             int z0 = Axis(p.z-radius,cell.z,Depth), z1 = Axis(p.z+radius,cell.z,Depth);
+            float radiusSquared=radius*radius;
             bool changed = false;
             for (int z=z0; z<=z1; z++)
                 for (int y=y0; y<=y1; y++)
                     for (int x=x0; x<=x1; x++)
                     {
                         var center = new Vector3((x+.5f)*cell.x,(y+.5f)*cell.y,(z+.5f)*cell.z);
-                        float fade = Mathf.Clamp01((1-(p-center).sqrMagnitude/(radius*radius))*3.4f);
-                        byte value = (byte)Mathf.RoundToInt(255*fade);
+                        byte value = RinseValue(p-center,radiusSquared);
                         int index = x + Width*(y + Height*z);
                         if (value <= surface[index].water) continue;
                         surface[index].water = value;
@@ -162,7 +162,7 @@ namespace CarRepair
             {
                 var targets = samples[face];
                 for (int i=0; i<targets.Count; i++)
-                    if (!washed[face][i] && (point-targets[i]).sqrMagnitude < radius*radius*.85f)
+                    if (!washed[face][i] && (point-targets[i]).sqrMagnitude < radiusSquared*.85f)
                     {
                         washed[face][i] = true;
                         counts[face]++;
@@ -173,6 +173,12 @@ namespace CarRepair
             }
             Coverage = covered / samples.Length;
             Clean = completedFaces == samples.Length;
+        }
+
+        internal static byte RinseValue(Vector3 offset,float radiusSquared)
+        {
+            float fade=Mathf.Clamp01((1-offset.sqrMagnitude/radiusSquared)*3.4f);
+            return (byte)Mathf.RoundToInt(255*fade);
         }
 
         void SyncTexture()

@@ -8,8 +8,17 @@ namespace CarRepair
     {
         const int MenuLayer=30;
         public const int Mask=1<<MenuLayer;
-        internal static readonly Color32 Background=new Color32(13,24,28,255);
-        internal static readonly Color32 Mint=new Color32(105,226,197,255);
+        internal static readonly Color32 Charcoal=new Color32(30,34,36,255);
+        internal static readonly Color32 Amber=new Color32(224,159,62,255);
+        internal static readonly Color32 Paper=new Color32(234,224,200,255);
+        internal static readonly Color32 InkDark=new Color32(38,33,26,255);
+        internal static readonly Color32 Rim=new Color32(68,64,58,255);
+        internal static readonly Color32 Inset=new Color32(24,27,28,255);
+        internal static readonly Color32 Muted=new Color32(192,180,154,255);
+        internal static readonly Color32 PrimaryHover=new Color32(206,139,50,255);
+        internal static readonly Color32 Hover=new Color32(104,83,55,255);
+        internal static readonly Color32 SecondaryDown=new Color32(110,94,72,255);
+        internal static readonly Color32 Down=new Color32(249,195,109,255);
         static readonly Dictionary<Color32,Material> inks=new Dictionary<Color32,Material>();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -31,6 +40,30 @@ namespace CarRepair
             renderer.sharedMaterial=Ink(color);
             renderer.shadowCastingMode=ShadowCastingMode.Off;
             renderer.receiveShadows=false;
+        }
+
+        internal static void StockSlot(Transform parent,Vector3 at,float width,float length)
+        {
+            Box("Recessed stock slot",at,new Vector3(width,.003f,length),Inset);
+            Box("Slot rim",at+Vector3.left*(width*.5f-.003f),new Vector3(.006f,.007f,length),Rim);
+            Box("Slot rim",at+Vector3.right*(width*.5f-.003f),new Vector3(.006f,.007f,length),Rim);
+            Box("Slot index",at+Vector3.back*(length*.5f-.007f),new Vector3(width*.55f,.005f,.004f),Muted);
+
+            void Box(string name,Vector3 position,Vector3 size,Color finish)
+            {
+                var box=WorkshopProps.Box(parent,name,position,size,finish);
+                box.GetComponent<Collider>().enabled=false;
+                box.GetComponent<Renderer>().sharedMaterial=WorkshopProps.Finish(finish);
+            }
+        }
+
+        internal static TMPro.TextMeshPro StockLabel(Transform parent,Vector3 surface,float size,float yaw,float tilt=90f)
+        {
+            var label=WorkshopProps.Label(parent,"",surface,size);
+            label.transform.localRotation=Quaternion.Euler(tilt,yaw,0);
+            label.color=Paper;
+            WorkshopLocale.Apply(label);
+            return label;
         }
 
         internal static void MarkLayer(Transform root)
@@ -58,8 +91,19 @@ namespace CarRepair
             ray.useWorldSpace=true;
             ray.shadowCastingMode=ShadowCastingMode.Off;
             ray.receiveShadows=false;
-            ray.enabled=false;
+            var dot=WorkshopProps.Box(ray.transform,"Pointer endpoint",Vector3.zero,Vector3.one*.013f,color);
+            dot.layer=MenuLayer;
+            dot.GetComponent<Collider>().enabled=false;
+            dot.transform.localRotation=Quaternion.Euler(22,30,45);
+            Paint(dot,color);
+            HideRay(ray);
             return ray;
+        }
+
+        internal static void HideRay(LineRenderer pointer)
+        {
+            pointer.enabled=false;
+            pointer.transform.GetChild(0).gameObject.SetActive(false);
         }
 
         internal static void DrawRay(LineRenderer pointer,Ray aim,Vector3 end,bool hit)
@@ -68,6 +112,9 @@ namespace CarRepair
             pointer.widthMultiplier=hit?.006f:.0027f;
             pointer.SetPosition(0,aim.origin);
             pointer.SetPosition(1,end);
+            var dot=pointer.transform.GetChild(0);
+            dot.gameObject.SetActive(hit);
+            if(hit) dot.position=end-aim.direction*.005f;
         }
     }
 }

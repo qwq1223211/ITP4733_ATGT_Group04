@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -12,9 +13,14 @@ namespace CarRepair
         static readonly Color Aqua = new Color32(58,179,165,255);
         static readonly Color Light = new Color32(200,212,208,255);
         static readonly Quaternion ParkedRotation = Quaternion.Euler(0,-90,-9);
+        static readonly Vector3 TriggerRest = new Vector3(0,.019f,.048f);
+        static readonly Vector3 TriggerPressed = new Vector3(0,.019f,.043f);
+        const float SprayRange = 4.7f;
         WorkshopShift shop;
+        BoxCollider cartCounter;
+        MeshRenderer cartCounterRenderer;
         SedanMud mud;
-        Transform rack, handleTail, feed;
+        Transform rack, handleTail, feed, sprayTrigger;
         WorkshopGrab gun;
         LineRenderer jet, hose;
         ParticleSystem mist;
@@ -27,19 +33,41 @@ namespace CarRepair
         Bounds chassis;
         readonly Vector3[] corners = new Vector3[4];
         readonly Vector3[] hosePath = new Vector3[9];
+        readonly List<Mesh> packedDetails = new List<Mesh>();
 
         public bool Clean => mud != null && mud.Clean;
         public float WashCoverage => mud == null ? 0 : mud.Coverage;
         public bool GunHeld => gun && gun.Held;
         public Transform Hook { get; private set; }
         public Transform Nozzle { get; private set; }
-        public bool TraceSpray(Ray ray,out RaycastHit contact) => mud.Raycast(ray,4.7f,out contact);
+        public bool TraceSpray(Ray ray,out RaycastHit contact)
+        {
+            bool hitVehicle = mud.Raycast(ray,SprayRange,out contact);
+            float range = hitVehicle ? contact.distance : SprayRange;
+            if (cartCounter && cartCounter.enabled && !cartCounter.isTrigger &&
+                cartCounterRenderer && cartCounterRenderer.enabled && !cartCounterRenderer.forceRenderingOff &&
+                cartCounter.gameObject.activeInHierarchy &&
+                cartCounter.Raycast(ray,out var blocker,range) &&
+                (!hitVehicle || blocker.distance < range))
+            {
+                contact = blocker;
+                return true;
+            }
+            return hitVehicle;
+        }
 
         public bool PaintContact(RaycastHit contact) => mud.PaintContact(contact);
 
         public void Build(WorkshopShift owner,AshfordServiceCar car)
         {
             shop = owner;
+            // Reuse the rendered parts-cart tabletop as a spray blocker.
+            var counter = owner.Cart.Find("Counter");
+            if (counter)
+            {
+                cartCounter = counter.GetComponent<BoxCollider>();
+                cartCounterRenderer = counter.GetComponent<MeshRenderer>();
+            }
             mud = new SedanMud(car);
             chassis = mud.Volume;
             chassis.Expand(new Vector3(.3f,0,.3f));
@@ -128,6 +156,7 @@ namespace CarRepair
             next.color=new Color32(158,228,213,255);
             WorkshopLocale.Apply(next);
             hoodSign=next;
+            PackFixedMeshes(rack);
         }
 
         void MakeGun()
@@ -139,22 +168,61 @@ namespace CarRepair
             var frame=item.transform;
             var handle=Detail(frame,"Rubber palm grip",Vector3.zero,new Vector3(.037f,.099f,.051f),Deep);
             handle.transform.localRotation=Quaternion.Euler(-12,0,0);
-            Detail(frame,"Turquoise gun body",new Vector3(0,.054f,.022f),new Vector3(.060f,.060f,.150f),Aqua);
-            Detail(frame,"Trigger",new Vector3(0,.012f,.048f),new Vector3(.014f,.047f,.014f),Brass);
+            Tube(frame,"Teal washer housing",new Vector3(0,.056f,-.039f),new Vector3(0,.056f,.100f),.046f,Aqua);
+            Tube(frame,"Pressure union",new Vector3(0,.056f,.077f),new Vector3(0,.056f,.110f),.038f,Brass);
+            sprayTrigger=Detail(frame,"Trigger",TriggerRest,new Vector3(.014f,.034f,.014f),Brass).transform;
             Tube(frame,"Guard",new Vector3(0,-.024f,.012f),new Vector3(0,-.024f,.074f),.012f,Deep);
             Tube(frame,"Guard upright",new Vector3(0,-.024f,.074f),new Vector3(0,.042f,.085f),.012f,Deep);
             Tube(frame,"Barrel",new Vector3(0,.057f,.09f),new Vector3(0,.057f,.265f),.020f,Light);
             Tube(frame,"Fan nozzle",new Vector3(0,.057f,.253f),new Vector3(0,.057f,.285f),.034f,Brass);
             Nozzle=Anchor(frame,"Jet origin",new Vector3(0,.057f,.289f));
             handleTail=Tube(frame,"Hose coupling",new Vector3(0,-.049f,-.012f),new Vector3(0,-.069f,-.016f),.029f,Brass);
+            PackFixedMeshes(frame,sprayTrigger);
             gun=WorkshopProps.Grab(item,ReturnGun);
             gun.attachTransform=Anchor(frame,"Gun grip",Vector3.zero);
+            gun.SprayGrip=Anchor(frame,"Glove grip on the wash handle",new Vector3(0,-.009f,.004f));
             gun.colliders.Clear();
             gun.colliders.Add(grip);
             item.SetActive(true);
             gun.useDynamicAttach=false;
+            WorkshopToolContact.InstallSprayer(gun,shop.Player);
             ReturnGun(gun);
             hose=Line(rack,"Working hose",WorkshopProps.Finish(Deep),.013f,true);
+        }
+
+        void PackFixedMeshes(Transform parent,Transform moving=null)
+        {
+            // This station is generated at runtime. Combine only its fixed colour
+            // groups; the trigger, hose, labels, XRI handles and colliders stay separate.
+            var groups=new Dictionary<Material,List<MeshRenderer>>();
+            foreach(var renderer in parent.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if(renderer.transform==label.transform || renderer.transform==hoodSign.transform) continue;
+                if(renderer.transform==moving || !renderer.TryGetComponent<MeshFilter>(out var filter) ||
+                    !filter.sharedMesh || !filter.sharedMesh.isReadable || filter.sharedMesh.subMeshCount!=1) continue;
+                var material=renderer.sharedMaterial;
+                if(!material) continue;
+                if(!groups.TryGetValue(material,out var group)) groups[material]=group=new List<MeshRenderer>();
+                group.Add(renderer);
+            }
+            foreach(var group in groups)
+            {
+                if(group.Value.Count<2) continue;
+                var items=new CombineInstance[group.Value.Count];
+                for(int i=0;i<items.Length;i++)
+                {
+                    var renderer=group.Value[i];
+                    items[i]=new CombineInstance{mesh=renderer.GetComponent<MeshFilter>().sharedMesh,
+                        transform=parent.worldToLocalMatrix*renderer.transform.localToWorldMatrix};
+                }
+                var mesh=new Mesh{name=parent.name+" / "+group.Key.name};
+                mesh.CombineMeshes(items,true,true,false);
+                var visuals=WorkshopProps.Node(parent,"Packed wash station detail",Vector3.zero);
+                visuals.AddComponent<MeshFilter>().sharedMesh=mesh;
+                visuals.AddComponent<MeshRenderer>().sharedMaterial=group.Key;
+                packedDetails.Add(mesh);
+                foreach(var renderer in group.Value) renderer.enabled=false;
+            }
         }
 
         void ReturnGun(WorkshopGrab item) => item.Dock(Hook,Vector3.zero,ParkedRotation);
@@ -222,14 +290,17 @@ namespace CarRepair
             string hoodName=WorkshopLocale.Tr("OPEN HOOD: DRIVER DOOR","打开前盖：先到驾驶门");
             if(hoodSign.text!=hoodName) hoodSign.text=hoodName;
             var hand=GunHeld ? gun.firstInteractorSelecting as WorkshopHandInteractor : null;
-            if (!hand || !hand.TriggerHeld || !shop.Player.HandOperational(hand.transform) || shop.Paused || shop.PanelOpen)
+            bool triggerHeld=hand && hand.TriggerHeld;
+            sprayTrigger.localPosition=triggerHeld ? TriggerPressed : TriggerRest;
+            bool spraying=triggerHeld && shop.Player.HandOperational(hand.transform) && !shop.Paused && !shop.PanelOpen;
+            if (!spraying)
             {
                 StopSpray();
                 return;
             }
             var ray=new Ray(Nozzle.position,Nozzle.forward);
             bool hit=TraceSpray(ray,out var contact);
-            float reach=hit ? contact.distance : 4.7f;
+            float reach=hit ? contact.distance : SprayRange;
             jet.enabled=true;
             jet.startWidth=.016f;
             jet.endWidth=.024f+.065f*reach;
@@ -334,6 +405,7 @@ namespace CarRepair
         void OnDestroy()
         {
             mud?.Dispose();
+            foreach(var mesh in packedDetails) if(mesh) Destroy(mesh);
             if (water) Destroy(water);
             if (mistMaterial) Destroy(mistMaterial);
             if (hiss) Destroy(hiss);

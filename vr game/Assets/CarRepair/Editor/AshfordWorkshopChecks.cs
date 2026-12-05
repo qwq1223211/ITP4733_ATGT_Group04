@@ -181,7 +181,7 @@ namespace CarRepair.Editor
                 lift.GetComponentsInChildren<Collider>().Any(c=>c.enabled && !FirstSedanJob.IsWheelTrack(c.name)))
                 throw new InvalidDataException("Only the two floor tracks may remain visible or solid in the first ticket.");
             var note=shop.Cart.Find("Handwritten service note");
-            if(!note || note.GetComponentsInChildren<TMPro.TextMeshPro>().Length!=5)
+            if(!note || note.GetComponentsInChildren<TMPro.TextMeshPro>().Length!=8)
                 throw new InvalidDataException("The first-ticket checklist must be on the physical cart.");
             WorkshopShiftSceneAudit.Render("cart-note.png",note.position+Vector3.up*.55f-shop.Cart.forward*.25f,note.position,50);
             Picture("first-dirty",new Vector3(-3.7f,1.8f,3.8f),new Vector3(0,.74f,.05f),50);

@@ -35,11 +35,27 @@ namespace CarRepair
             new Probe(0,0,.023f,.023f),new Probe(0,0,.045f,.024f),new Probe(0,0,.061f,.029f),
             new Probe(0,0,.073f,.025f)
         };
+        // Wash gun grip, housing, guard, barrel and fan nozzle, in the original grip space.
+        static readonly Probe[] sprayer =
+        {
+            new Probe(0,-.037f,0,.044f),new Probe(0,0,0,.045f),
+            new Probe(0,.056f,-.028f,.024f),new Probe(0,.056f,-.005f,.024f),
+            new Probe(0,.056f,.018f,.024f),new Probe(0,.056f,.041f,.024f),
+            new Probe(0,.056f,.064f,.024f),new Probe(0,.056f,.087f,.024f),
+            new Probe(0,-.024f,.037f,.013f),new Probe(0,-.024f,.061f,.013f),
+            new Probe(0,.007f,.079f,.015f),new Probe(0,.032f,.083f,.015f),
+            new Probe(0,.057f,.104f,.013f),new Probe(0,.057f,.124f,.013f),
+            new Probe(0,.057f,.144f,.013f),new Probe(0,.057f,.164f,.013f),
+            new Probe(0,.057f,.184f,.013f),new Probe(0,.057f,.204f,.013f),
+            new Probe(0,.057f,.224f,.013f),new Probe(0,.057f,.244f,.013f),
+            new Probe(0,.057f,.260f,.019f),new Probe(0,.057f,.279f,.019f)
+        };
         const float Skin=.0015f;
         readonly RaycastHit[] hits=new RaycastHit[24];
         readonly Collider[] neighbours=new Collider[32];
         SphereCollider penetrationProbe;
         Probe[] probes;
+        float contactReach=.21f;
         Pose last;
         float nextPulse, lastPhysicalBlock=float.NegativeInfinity;
         internal bool RecentPhysicalContact => Time.unscaledTime-lastPhysicalBlock<.14f;
@@ -78,13 +94,24 @@ namespace CarRepair
 
         public static void Install(WorkshopGrab grab,WorkshopPlayer player,bool isRatchet)
         {
-            grab.addDefaultGrabTransformers=false;
             grab.attachEaseInTime=0;
             grab.movementType=XRBaseInteractable.MovementType.Instantaneous;
+            Install(grab,player,isRatchet ? ratchet : lamp);
+        }
+
+        internal static void InstallSprayer(WorkshopGrab grab,WorkshopPlayer player) =>
+            Install(grab,player,sprayer);
+
+        static void Install(WorkshopGrab grab,WorkshopPlayer player,Probe[] shape)
+        {
+            grab.addDefaultGrabTransformers=false;
             var native=grab.gameObject.AddComponent<XRGeneralGrabTransformer>();
             var contact=grab.gameObject.AddComponent<WorkshopToolContact>();
             contact.player=player;
-            contact.probes=isRatchet ? ratchet : lamp;
+            contact.probes=shape;
+            if (shape==sprayer)
+                foreach (var probe in shape)
+                    contact.contactReach=Mathf.Max(contact.contactReach,probe.center.magnitude+probe.radius);
             var query=WorkshopProps.Node(grab.transform,"Tool clearance query",Vector3.zero);
             query.layer=2;
             contact.penetrationProbe=query.AddComponent<SphereCollider>();
@@ -108,6 +135,9 @@ namespace CarRepair
         {
             if (!grab.isSelected || probes==null) return;
             var desired=targetPose;
+            // The washer stays kinematic. Sweep from its applied pose, since several
+            // controller samples can arrive before the next physics step moves it.
+            if (probes==sprayer) last=new Pose(grab.transform.position,grab.transform.rotation);
             bool local=probes==ratchet && localRequest && Time.frameCount-localFrame<=1;
             if(!local) ReleaseLocalSeat();
             if(local && !player.PanelOpen && !player.Suspended)
@@ -289,7 +319,7 @@ namespace CarRepair
 
         void SeparateInitialContact(ref Pose pose)
         {
-            int count=Physics.OverlapSphereNonAlloc(pose.position,.21f,neighbours,WorkshopToolSurface.Mask,
+            int count=Physics.OverlapSphereNonAlloc(pose.position,contactReach,neighbours,WorkshopToolSurface.Mask,
                 QueryTriggerInteraction.Collide);
             if (count==0) return;
             for (int pass=0;pass<6;pass++)
@@ -370,11 +400,15 @@ namespace CarRepair
                     for(int i=0;i<count;i++)
                     {
                         var h=hits[i];
-                        if(!WorkshopToolSurface.Contains(h.collider) || Vector3.Dot(direction,h.normal)>=-.0001f) continue;
+                        if(!WorkshopToolSurface.Contains(h.collider)) continue;
+                        float facing=Vector3.Dot(direction,h.normal);
+                        // A double-sided baked door can report its inward normal even
+                        // on an exterior sweep. Keep the washer on the approach side.
+                        if(probes==sprayer ? Mathf.Abs(facing)<.0001f : facing>=-.0001f) continue;
                         float f=Mathf.Clamp01((h.distance-Skin)/length);
                         if(f>=fraction) continue;
                         fraction=f;
-                        normal=h.normal;
+                        normal=probes==sprayer && facing>0f ? -h.normal : h.normal;
                     }
                 }
                 safe=Interpolate(safe,end,fraction);

@@ -2,34 +2,34 @@ using System;
 using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.Rendering.Universal;
+using static CarRepair.WorkshopMenuStyle;
 
 namespace CarRepair
 {
     /// <summary>A station-mounted service display. An explicitly opened clipboard stays where it was opened.</summary>
     public sealed class WorkshopBoard : MonoBehaviour
     {
-        static readonly Color Frame = new Color32(19,33,37,255), Plate = new Color32(33,51,55,255),
-            Inset = new Color32(24,40,43,255), Teal = new Color32(96,221,194,255), Amber = new Color32(255,191,105,255),
-            White = new Color32(235,245,242,255), Muted = new Color32(169,194,192,255);
         WorkshopShift shift;
         WorkshopDock dock;
         public Transform TravelKey => dock?.PrimaryKey;
         Transform root, controllerGuide;
         bool innerControls;
         Scene menuScene;
-        Camera menuCamera;
+        Camera baseCamera, overlayCamera;
         int cameraMask;
-        CameraClearFlags cameraClear;
-        Color cameraBackground;
-        internal bool MenuVisible => menuCamera;
+        internal bool MenuVisible => baseCamera;
         public Transform Display => root;
         TextMeshPro header,title,body,evidence,foot;
         TextMeshPro[] buttonText = new TextMeshPro[10];
-        GameObject[] buttons = new GameObject[10], lamps = new GameObject[3];
+        GameObject[] buttons = new GameObject[10], lamps = new GameObject[3], selectionMarks = new GameObject[10];
         readonly Action[] actions = new Action[10];
         readonly string[] keyNames = new string[10];
-        GameObject screen;
+        GameObject screen, instrumentInset, resetRule;
+        TextMeshPro resetCaption;
         Material videoMaterial;
+        WorkshopGuideVideo guide;
+        bool guideStarted;
         int count;
 
         public void Initialize(WorkshopShift owner)
@@ -37,24 +37,32 @@ namespace CarRepair
             shift = owner;
             dock=new WorkshopDock(owner);
             root = WorkshopProps.Node(transform,"Workshop display",Vector3.zero).transform;
-            Strip(root,"Rubber bumper",0,0,.072f,.69f,.59f,Frame,.019f);
-            Strip(root,"Enamel face",0,0,.060f,.675f,.575f,Plate,.016f);
-            Strip(root,"Instrument inset",0,.045f,.048f,.626f,.329f,Inset);
-            Strip(root,"Work order stripe",-.312f,.231f,.048f,.009f,.071f,Teal);
+            Strip(root,"Rubber bumper",0,0,.072f,.69f,.59f,Charcoal,.019f);
+            Strip(root,"Enamel face",0,0,.060f,.675f,.575f,Rim,.016f);
+            instrumentInset=Strip(root,"Instrument inset",0,.045f,.048f,.626f,.329f,Inset);
+            Strip(root,"Work order stripe",-.312f,.231f,.048f,.009f,.071f,Amber);
             for (int i=0; i<3; i++) lamps[i] = Strip(root,"Job indicator "+(i+1),.191f+i*.037f,.253f,.046f,.026f,.007f,Muted);
-            header = Type(root,"Order identifier",-.292f,.250f,.44f,.029f,.020f,Teal);
-            title = Type(root,"Order title",-.292f,.206f,.59f,.054f,.035f,White);
-            body = Type(root,"Current operation",-.291f,.084f,.439f,.169f,.029f,White);
+            resetRule=Strip(root,"Reset divider",0,-.100f,.043f,.581f,.0016f,Muted);
+            resetCaption=Type(root,"Reset section",-.290f,-.129f,.58f,.030f,.017f,Muted);
+            resetRule.SetActive(false);
+            resetCaption.gameObject.SetActive(false);
+            header = Type(root,"Order identifier",-.292f,.250f,.44f,.029f,.020f,Amber);
+            title = Type(root,"Order title",-.292f,.206f,.59f,.054f,.035f,Paper);
+            body = Type(root,"Current operation",-.291f,.084f,.439f,.169f,.029f,Paper);
             evidence = Type(root,"Test evidence",-.291f,-.062f,.58f,.096f,.023f,Amber);
             foot = Type(root,"Station name",-.291f,-.262f,.59f,.027f,.017f,Muted);
             controllerGuide=WorkshopProps.Node(root,"Controller guide pocket",new Vector3(.211f,.085f,.013f)).transform;
             for (int i=0; i<buttons.Length;i++)
             {
-                var key=WorkshopProps.Box(root,"Display key "+i,Vector3.zero,new Vector3(.28f,.046f,.022f),Frame);
+                var key=WorkshopProps.Box(root,"Display key "+i,Vector3.zero,new Vector3(.28f,.046f,.022f),Charcoal);
                 buttons[i]=key;
                 WorkshopProps.Button(key,null);
-                var label=Type(root,"Key legend",0,0,.27f,.041f,.022f,White);
+                var label=Type(root,"Key legend",0,0,.27f,.041f,.022f,Paper);
                 label.alignment=TextAlignmentOptions.Center;
+                label.enableWordWrapping=false;
+                label.overflowMode=TextOverflowModes.Truncate;
+                selectionMarks[i]=Strip(root,"Current language",0,0,.012f,.009f,.009f,Down,.002f);
+                selectionMarks[i].SetActive(false);
                 label.rectTransform.pivot=new Vector2(.5f,.5f);
                 buttonText[i]=label;
             }
@@ -91,7 +99,11 @@ namespace CarRepair
             Refresh();
         }
 
-        void OnDisable() => WorkshopLocale.Changed-=Refresh;
+        void OnDisable()
+        {
+            WorkshopLocale.Changed-=Refresh;
+            dock?.StopStationsRenderGuard();
+        }
 
         static GameObject Strip(Transform parent,string name,float x,float y,float z,float w,float h,Color color,float depth=.006f)
         {
@@ -122,30 +134,58 @@ namespace CarRepair
         }
 
         public void SetFeed(Texture feed) { if(videoMaterial) videoMaterial.mainTexture=feed; }
+
+        public WorkshopGuideVideo Guide
+        {
+            get
+            {
+                if(!guide) { guide=gameObject.AddComponent<WorkshopGuideVideo>(); guide.Initialize(); }
+                return guide;
+            }
+        }
+
+        void Update()
+        {
+            if(shift && guide && shift.GuideOpen && guide.TakeCaptionChange()) Refresh();
+        }
         public Vector3 ViewerPosition { get; private set; }
         public bool Owns(Transform item) => root && (item.IsChildOf(root) || dock.Owns(item));
         public void PositionForView(Vector3 landing, Vector3 facing, bool overlay,bool entering)
         {
             if (!root || (overlay && !entering)) return;
             dock.Park(landing,facing);
-            var head=Camera.main ? Camera.main.transform : null;
-            Vector3 f=overlay && head ? Vector3.ProjectOnPlane(head.forward,Vector3.up) : facing;
-            if(f.sqrMagnitude<.001f) f=facing;
-            f.Normalize();
-            var right=Vector3.Cross(Vector3.up,f);
-            float height=head ? Mathf.Clamp(head.position.y-landing.y, .98f,1.9f) : 1.5f;
-            Vector3 eye=(overlay && head) ? head.position : landing+Vector3.up*height;
-            Vector3 position=eye+f*.46f+right*.60f-Vector3.up*.15f;
-            if (shift.Station==ServiceStation.Wheel) position=eye+f*.20f+right*.59f-Vector3.up*.04f;
-            if (shift.Station==ServiceStation.Cabin) position=eye+f*.12f-right*.62f-Vector3.up*.05f;
-            if (shift.Station==ServiceStation.Hood && !overlay)
+            var camera=shift.Player.Head.GetComponent<Camera>();
+            var head=camera.transform;
+            if(overlay || shift.View==WorkshopShift.Page.Receipt)
+            {
+                Vector3 flat=Vector3.ProjectOnPlane(head.forward,Vector3.up);
+                if(flat.sqrMagnitude<.001f) flat=Vector3.Cross(head.right,Vector3.up);
+                flat.Normalize();
+                float halfHeight=Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f);
+                float distance=Mathf.Max(.82f,.295f/(halfHeight*.64f),.345f/(halfHeight*camera.aspect*.70f));
+                ViewerPosition=head.position;
+                var across=Vector3.Cross(Vector3.up,flat);
+                bool steep=Vector3.Dot(head.forward,flat)<.88f;
+                var normal=steep ? head.forward : flat;
+                var up=Vector3.Cross(normal,across);
+                var reach=steep ? head.forward :
+                    head.forward/Vector3.Dot(head.forward,flat);
+                root.SetPositionAndRotation(head.position+distance*reach,Quaternion.LookRotation(normal,up));
+                Physics.SyncTransforms();
+                return;
+            }
+            var right=Vector3.Cross(Vector3.up,facing);
+            var eye=landing+Vector3.up*Mathf.Clamp(head.position.y-landing.y,.98f,1.9f);
+            Vector3 position=eye+facing*.46f+right*.60f-Vector3.up*.15f;
+            if (shift.Station==ServiceStation.Wheel) position=eye+facing*.20f+right*.59f-Vector3.up*.04f;
+            if (shift.Station==ServiceStation.Cabin) position=eye+facing*.12f-right*.62f-Vector3.up*.05f;
+            if (shift.Station==ServiceStation.Hood)
             {
                 var latch=shift.Sedan.GetComponentInChildren<HoodLatch>(true);
                 Vector3 nose=latch ? Vector3.ProjectOnPlane(latch.transform.position-shift.Bay.position,Vector3.up).normalized : Vector3.back;
-                if(Mathf.Abs(Vector3.Dot(nose,f))<.65f) position=eye - f*.24f + nose*.60f + Vector3.up*.06f;
-                else position=eye+f*.22f+right*.62f;
+                if(Mathf.Abs(Vector3.Dot(nose,facing))<.65f) position=eye-facing*.24f+nose*.60f+Vector3.up*.06f;
+                else position=eye+facing*.22f+right*.62f;
             }
-            if (overlay || shift.View==WorkshopShift.Page.Receipt) position=eye+f*.70f-Vector3.up*.015f;
             ViewerPosition=eye;
             root.SetPositionAndRotation(position,Quaternion.LookRotation(position-eye,Vector3.up));
         }
@@ -185,6 +225,7 @@ namespace CarRepair
             count=0;
             evidence.color=Amber;
             var page=shift.View;
+            if(page!=WorkshopShift.Page.Guide && guideStarted) { guideStarted=false; if(guide) guide.Stop(); }
             var run=shift.Run;
             int job=run.Job>=0 ? run.Job : shift.LastJob;
             bool folded=page==WorkshopShift.Page.Work;
@@ -193,15 +234,32 @@ namespace CarRepair
             ShowMenuView(!folded && page!=WorkshopShift.Page.Inspect);
             if(folded) { shift.Player.HideControllerGuide(); return; }
             bool inspecting=page==WorkshopShift.Page.Inspect;
+            bool guiding=page==WorkshopShift.Page.Guide;
+            if(guiding && !guideStarted) { guideStarted=true; Guide.Play(); }
             bool controls=page==WorkshopShift.Page.Controls;
+            bool pause=page==WorkshopShift.Page.Pause;
+            bool confirm=page==WorkshopShift.Page.ExitToMenu || page==WorkshopShift.Page.RestartJob ||
+                page==WorkshopShift.Page.RestartShift;
+            instrumentInset.SetActive(!pause && !confirm);
+            resetRule.SetActive(pause);
+            resetCaption.gameObject.SetActive(pause);
+            if(pause) resetCaption.text=WorkshopLocale.Tr("RESET PROGRESS","重置进度");
             if(controls) shift.Player.ShowControllerGuide(controllerGuide,innerControls);
             else shift.Player.HideControllerGuide();
             body.rectTransform.sizeDelta=new Vector2(controls ? .430f : .58f,.169f);
-            body.gameObject.SetActive(!inspecting);
-            screen.SetActive(inspecting);
+            body.gameObject.SetActive(!inspecting && !guiding);
+            screen.SetActive(inspecting || guiding);
+            screen.transform.localPosition=new Vector3(0,guiding ? .095f : .088f,.019f);
+            screen.transform.localScale=guiding ? new Vector3(.38f,.2138f,1) : new Vector3(.354f,.214f,1);
+            foot.gameObject.SetActive(!shift.Paused);
             if(inspecting) videoMaterial.mainTexture=shift.Inspection.Feed;
-            for(int i=0;i<lamps.Length;i++) lamps[i].GetComponent<Renderer>().sharedMaterial=
-                WorkshopMenuStyle.Ink(run.HasDelivered(i)?Teal:i==job?Amber:Inset);
+            if(guiding) videoMaterial.mainTexture=guide.Feed;
+            for(int i=0;i<lamps.Length;i++)
+            {
+                lamps[i].SetActive(!shift.Paused);
+                if(!shift.Paused) lamps[i].GetComponent<Renderer>().sharedMaterial=
+                    WorkshopMenuStyle.Ink(run.HasDelivered(i)?Paper:i==job?Amber:Inset);
+            }
             foot.text=WorkshopMenuText.Display(StationName(shift.Station)).ToUpperInvariant()+"   /   "+
                 WorkshopMenuText.Display(shift.Paused?"PAUSED":"Y / B   STATIONS");
             if(page==WorkshopShift.Page.Stations)
@@ -213,6 +271,7 @@ namespace CarRepair
                 {
                     Key("Show me",shift.ShowHint);
                     PageKey("Inspect part",WorkshopShift.Page.Inspect);
+                    if(shift.ActiveJob is FirstSedanJob && Guide.Available) PageKey("Watch guide",WorkshopShift.Page.Guide);
                 }
                 PageKey("Position",WorkshopShift.Page.Position);
                 PageKey("Controls",WorkshopShift.Page.Controls);
@@ -249,22 +308,35 @@ namespace CarRepair
             }
             else if(page==WorkshopShift.Page.Pause)
             {
-                Panel("WORKSHOP  /  SHIFT","Paused","Point and squeeze the index trigger. Press Menu again to resume.");
+                Panel("BAY 01","Paused","Aim and trigger. Menu to resume.");
                 Key("Resume",()=>{if(shift.Paused)shift.TogglePause();else shift.Back();});
                 PageKey("Controls",WorkshopShift.Page.Controls);
-                PageKey("Settings",WorkshopShift.Page.Settings);
-                if(shift.ActiveJob) PageKey("Restart job",WorkshopShift.Page.RestartJob);
-                PageKey("Restart shift",WorkshopShift.Page.RestartShift);
-                if(!shift.ActiveJob) PageKey("Vehicles",WorkshopShift.Page.Tickets);
                 Key("English",()=>WorkshopLocale.SetChinese(false),"English");
                 Key("Chinese",()=>WorkshopLocale.SetChinese(true),"简体中文");
+                PageKey("Settings",WorkshopShift.Page.Settings);
+                PageKey("Main menu",WorkshopShift.Page.ExitToMenu);
+                if(shift.ActiveJob) PageKey("Restart job",WorkshopShift.Page.RestartJob);
+                else PageKey("Vehicles",WorkshopShift.Page.Tickets);
+                PageKey("Restart shift",WorkshopShift.Page.RestartShift);
+            }
+            else if(page==WorkshopShift.Page.ExitToMenu)
+            {
+                Panel("BAY 01","Return to main menu?","Leaving will discard this shift's progress.");
+                Key("Keep working",shift.Back);
+                Key("Leave workshop",shift.ExitToMenu);
             }
             else if(page==WorkshopShift.Page.RestartJob || page==WorkshopShift.Page.RestartShift)
             {
                 bool all=page==WorkshopShift.Page.RestartShift;
-                Panel("CONFIRM RESET",all?"Restart this shift?":"Restart this job?",all?"Clear all handovers and begin again at the closed hood.":"Return this vehicle to its opening condition. Completed vehicles are kept.");
+                Panel("CONFIRM RESET",all?"Restart this shift?":"Restart this job?",all?"Lose current repairs and all handovers. Start at the first vehicle.":"Lose repairs on this vehicle. Previous handovers stay.");
                 Key("Keep working",shift.Back);
                 if(all) Key("Restart shift",shift.RestartShift); else Key("Restart job",()=>shift.BeginJob(job,job==0 && !run.HasDelivered(0)));
+            }
+            else if(page==WorkshopShift.Page.Guide)
+            {
+                Panel("FIELD GUIDE  /  VIDEO","Air filter","",guide.PeekCaption);
+                Key("Replay",guide.Restart);
+                Key("Close",shift.Back);
             }
             else if(page==WorkshopShift.Page.Inspect)
             {
@@ -298,21 +370,39 @@ namespace CarRepair
             for(int i=0;i<buttons.Length;i++)
             {
                 bool on=i<count;
+                var key=buttons[i].GetComponent<WorkshopPushButton>();
+                if(on && buttons[i].name!=keyNames[i]) key.ClearPointerState();
                 if(on) buttons[i].name=keyNames[i];
                 buttons[i].SetActive(on); buttonText[i].gameObject.SetActive(on);
-                if(!on) { actions[i]=null; continue; }
+                if(!on) { actions[i]=null; selectionMarks[i].SetActive(false); continue; }
                 float y=-.146f-(i/2)*.058f;
                 if(count>4) y+=.095f;
                 if(count>8) y=-.019f-(i/2)*.050f;
+                if(pause) y=i>=6 ? -.184f : .066f-(i/2)*.056f;
+                if(confirm) y=-.077f;
                 float x=(i%2==0?-.151f:.151f);
                 buttons[i].transform.localPosition=new Vector3(x,y,.024f);
-                bool languageSelected=keyNames[i]=="Chinese" && WorkshopLocale.Chinese ||
+                bool chinese=keyNames[i]=="Chinese";
+                bool languageSelected=chinese && WorkshopLocale.Chinese ||
                     keyNames[i]=="English" && !WorkshopLocale.Chinese;
-                WorkshopMenuStyle.Paint(buttons[i],i==0 || languageSelected ? new Color32(32,85,82,255):Frame);
+                var font=chinese && WorkshopLocale.ChineseFont ?
+                    WorkshopLocale.ChineseFont : TMP_Settings.defaultFontAsset;
+                if(buttonText[i].font!=font) buttonText[i].font=font;
+                selectionMarks[i].transform.localPosition=new Vector3(x+.118f,y,.011f);
+                bool primary=!confirm && i==0;
+                bool quiet=pause && keyNames[i].StartsWith("Restart",StringComparison.Ordinal) || confirm && i>0;
+                key.Style(buttonText[i],selectionMarks[i],primary,languageSelected,quiet);
                 buttonText[i].transform.localPosition=new Vector3(x,y,.010f);
             }
             // Long menus reserve the lower half for keys.
-            if(count>4)
+            if(pause || confirm)
+            {
+                body.rectTransform.localPosition=new Vector3(-.291f,pause?.133f:.102f,.028f);
+                body.rectTransform.sizeDelta=new Vector2(.58f,pause?.055f:.137f);
+                evidence.rectTransform.localPosition=new Vector3(-.291f,-.125f,.028f);
+                evidence.rectTransform.sizeDelta=new Vector2(.58f,.037f);
+            }
+            else if(count>4)
             {
                 body.rectTransform.localPosition=new Vector3(-.291f,.13f,.028f);
                 body.rectTransform.sizeDelta=new Vector2(.58f,.091f);
@@ -332,27 +422,34 @@ namespace CarRepair
             var workshop=gameObject.scene;
             if(show)
             {
-                var camera=shift.Player.Head.GetComponent<Camera>();
-                if(!camera) return;
-                menuCamera=camera;
-                cameraMask=camera.cullingMask;
-                cameraClear=camera.clearFlags;
-                cameraBackground=camera.backgroundColor;
-                // An additive scene leaves the workpiece, hands and ticket exactly as they were.
+                var headCamera=shift.Player.Head.GetComponent<Camera>();
+                if(!headCamera) return;
                 if(!menuScene.IsValid()) menuScene=SceneManager.CreateScene("Pause Menu");
                 root.SetParent(null,true);
                 SceneManager.MoveGameObjectToScene(root.gameObject,menuScene);
                 SceneManager.SetActiveScene(menuScene);
-                camera.cullingMask=WorkshopMenuStyle.Mask;
-                camera.clearFlags=CameraClearFlags.SolidColor;
-                camera.backgroundColor=WorkshopMenuStyle.Background;
+
+                baseCamera=headCamera;
+                cameraMask=headCamera.cullingMask;
+                var baseData=headCamera.GetUniversalAdditionalCameraData();
+                if(!overlayCamera)
+                {
+                    var view=WorkshopProps.Node(headCamera.transform,"Workshop menu overlay",Vector3.zero);
+                    overlayCamera=view.AddComponent<Camera>();
+                    var overlay=overlayCamera.GetUniversalAdditionalCameraData();
+                    overlay.renderType=CameraRenderType.Overlay;
+                    // URP overlay cameras clear depth by default; the base color is retained.
+                    overlay.renderShadows=false;
+                }
+                overlayCamera.CopyFrom(headCamera);
+                overlayCamera.cullingMask=WorkshopMenuStyle.Mask;
+                overlayCamera.enabled=true;
+                headCamera.cullingMask=cameraMask & ~WorkshopMenuStyle.Mask;
+                baseData.cameraStack.Add(overlayCamera);
             }
             else
             {
-                menuCamera.cullingMask=cameraMask;
-                menuCamera.clearFlags=cameraClear;
-                menuCamera.backgroundColor=cameraBackground;
-                menuCamera=null;
+                RestoreCamera();
                 if(menuScene.IsValid() && SceneManager.GetActiveScene()==menuScene && workshop.isLoaded)
                     SceneManager.SetActiveScene(workshop);
                 if(root && workshop.isLoaded)
@@ -363,14 +460,22 @@ namespace CarRepair
             }
         }
 
+        void RestoreCamera()
+        {
+            if(!baseCamera) return;
+            baseCamera.cullingMask=cameraMask;
+            if(overlayCamera)
+            {
+                baseCamera.GetUniversalAdditionalCameraData().cameraStack.Remove(overlayCamera);
+                overlayCamera.enabled=false;
+            }
+            baseCamera=null;
+        }
+
         void OnDestroy()
         {
-            if(menuCamera)
-            {
-                menuCamera.cullingMask=cameraMask;
-                menuCamera.clearFlags=cameraClear;
-                menuCamera.backgroundColor=cameraBackground;
-            }
+            RestoreCamera();
+            if(overlayCamera) Destroy(overlayCamera.gameObject);
             if(menuScene.IsValid() && menuScene.isLoaded && SceneManager.sceneCount>1)
                 SceneManager.UnloadSceneAsync(menuScene);
             if(videoMaterial) Destroy(videoMaterial);

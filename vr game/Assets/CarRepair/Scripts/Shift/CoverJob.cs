@@ -29,6 +29,7 @@ namespace CarRepair
         readonly List<SocketFastener> coverBolts = new List<SocketFastener>();
         bool on, coverFocus = true, inspectOldAtBench, crackSeen, freshSeen, gasketOn, rubbing, sampledIdle, ready;
         bool removingSpare, coverBoltsWorked;
+        bool idleSeamInspected;
         int hintSide;
         Vector3 ragStart;
         int wipeEpoch;
@@ -425,7 +426,9 @@ namespace CarRepair
             on=!on; coverFocus=true;
             if (on)
             {
-                sampledIdle=false; seal.BeginIdle(); idleSound.Play(); RefreshVerification();
+                sampledIdle=false;
+                idleSeamInspected=false;
+                seal.BeginIdle(); idleSound.Play(); RefreshVerification();
             }
             else idleSound.Stop();
             ignitionText.text=on?"IDLING":"IGNITION OFF";
@@ -437,6 +440,7 @@ namespace CarRepair
             if (!Live || shop.Station!=ServiceStation.Hood || !hoodOpen || on) return;
             coverFocus=true;
             bool dry=seal.Inspect();
+            idleSeamInspected=true;
             freshSeen |= seal.Wiped && seal.Wet && seal.IdleSeconds>=5;
             if (dry) Confirm(sealSeat);
             RefreshVerification();
@@ -509,6 +513,41 @@ namespace CarRepair
             return evidence;
         }
 
+        internal bool AtReturningEntrance => ready && coverFocus && !on && !hoodOpen && !sampledIdle &&
+            shop.Station==ServiceStation.Hood && !seal.Wiped && !freshSeen && !coverBoltsWorked;
+
+        internal string ValveCoverPrompt
+        {
+            get
+            {
+                if (!ready || !coverFocus || seal.Verified) return null;
+                bool checkSeam=sampledIdle && seal.IdleSeconds>=5f && !idleSeamInspected;
+                if (shop.Station==ServiceStation.Cabin)
+                {
+                    if (on)
+                        return sampledIdle ? WorkshopLocale.Tr("5 s. Switch off","已满五秒，请熄火") :
+                            WorkshopLocale.Tr("Idling. Wait","怠速中，请等候");
+                    if (checkSeam) return WorkshopLocale.Tr("Check seam at hood","到车头查接缝");
+                    if (sampledIdle && seal.IdleSeconds>=5f) return null;
+                    return !hoodOpen && installed!=null ? WorkshopLocale.Tr("Start. Idle 5 s","点火怠速五秒") : null;
+                }
+                if (on || shop.Station!=ServiceStation.Hood) return null;
+                if (checkSeam)
+                    return hoodOpen ? WorkshopLocale.Tr("Check cover seam","检查阀盖接缝") :
+                        WorkshopLocale.Tr("Open hood for seam","开盖查接缝");
+                if (!hoodOpen)
+                    return !seal.Wiped && !freshSeen && !coverBoltsWorked ?
+                        WorkshopLocale.Tr("Rattle + fresh oil","异响和新油迹") : null;
+                if (installed==null)
+                    return seal.Gasket && spare.place==Place.Cart ?
+                        WorkshopLocale.Tr("Align new cover","对齐新阀盖") : null;
+                if (installed.spare || (!freshSeen && !coverBoltsWorked)) return null;
+                return Array.TrueForAll(seal.Bolts,b=>b.Steps==0) ?
+                    WorkshopLocale.Tr("Lift old cover","拿走旧阀盖") :
+                    WorkshopLocale.Tr("Loosen 4 cover bolts","松开阀盖四颗螺栓");
+            }
+        }
+
         protected override void SetGoal()
         {
             if (!ready || !shop || shop.ActiveJob!=this) return;
@@ -521,6 +560,13 @@ namespace CarRepair
                 Tell(sampledIdle ? "Inspect the seam under the bonnet." : "Start the engine for a timed oil test.","Touch the amber ignition key. Switch off after five seconds.");
             else if (shop.Station==ServiceStation.Bench && !seal.Gasket)
                 Tell("Fit the new cover gasket.","Set the rubber seal onto the new casting and press the four marked edges flat. Put the cleaned casting on the cart.");
+            else if (hoodOpen && installed==oldCover && (freshSeen || coverBoltsWorked) && !SuggestOtherFender)
+            {
+                if (Array.TrueForAll(seal.Bolts,b=>b.Steps==0))
+                    Tell("Lift the old valve cover.","Carry it to the bench.");
+                else
+                    Tell("Loosen the four valve cover bolts.","Release every captive bolt before lifting the old cover.");
+            }
             else if (hoodOpen && seal.IdleSeconds>=5 && seal.Wet)
                 Tell("Inspect the fresh oil.","Touch Inspect seam, check the cover for a crack, check the gasket lies flat, and torque every bolt.");
             else if (hoodOpen && seal.IdleSeconds>=5)

@@ -11,6 +11,7 @@ namespace CarRepair
     {
         const string Preference = "Workshop.Language";
         static TMP_FontAsset cjk;
+        internal static TMP_FontAsset ChineseFont => cjk;
         public static event Action Changed;
         public static bool Chinese => PlayerPrefs.GetInt(Preference, 0) == 1;
 

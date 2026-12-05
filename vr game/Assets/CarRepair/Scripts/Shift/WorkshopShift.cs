@@ -8,7 +8,7 @@ namespace CarRepair
     [DefaultExecutionOrder(120)]
     public sealed class WorkshopShift : MonoBehaviour
     {
-        internal enum Page { Work, Stations, Controls, Settings, Pause, RestartJob, RestartShift, Tickets, Receipt, TicketDetails, Inspect, Details, Position }
+        internal enum Page { Work, Stations, Controls, Settings, Pause, ExitToMenu, RestartJob, RestartShift, Tickets, Receipt, TicketDetails, Inspect, Details, Position, Guide }
         internal static readonly string[] Vehicles = { "Ashford64 sedan", "City hatchback", "Service van", "Returning sedan" };
         internal static readonly string[] Complaints = { "Wash and service the Ashford64", "Blower cuts out at speed 2", "Rear tire loses pressure", "Engine rattle and fresh oil" };
         ShiftRun run = new ShiftRun();
@@ -140,7 +140,7 @@ namespace CarRepair
             ParkCart(Station);
             ActiveJob.Begin(this,guided);
             starting = false;
-            Land(Station);
+            Land(Station,firstArrival:index==0);
         }
 
         void ReplaceFirstCar(int ticket)
@@ -259,6 +259,11 @@ namespace CarRepair
             Open(Paused ? Page.Pause : ActiveJob ? Page.Work : Page.Receipt);
         }
 
+        internal void ExitToMenu()
+        {
+            UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(WorkshopMainMenu.ScenePath);
+        }
+
         void SetPause(bool value)
         {
             Paused = value;
@@ -298,6 +303,12 @@ namespace CarRepair
             return true;
         }
 
+        public WorkshopBoard Board => board;
+        public WorkshopGuideVideo GuideVideo => board ? board.Guide : null;
+        public bool GuideOpen => View == Page.Guide;
+        public void OpenGuide() { if (ActiveJob is FirstSedanJob) Open(Page.Guide); }
+        public void CloseGuide() { if (View == Page.Guide) Back(); }
+
         public bool IsPanelControl(Transform control) => board && control && board.Owns(control);
 
         internal bool Available(ServiceStation station)
@@ -328,15 +339,23 @@ namespace CarRepair
             Land(Station);
         }
 
-        void Land(ServiceStation station)
+        void Land(ServiceStation station,bool firstArrival=false)
         {
             Station = station;
             motionHint.Stop();
             Inspection.Close();
-            View = ActiveJob ? Page.Work : Page.Receipt;
+            View = Page.Work;
             ParkCart(station);
             ActiveJob?.OnStationChanged(station);
             PoseFor(station,out landing,out facing);
+            if(firstArrival) facing=Quaternion.AngleAxis(-13f,Vector3.up)*facing;
+            if (!ActiveJob)
+            {
+                // Open the receipt from the actual desk eye pose while the curtain is opaque.
+                Player.Travel(landing,facing,()=>Open(Page.Receipt));
+                Inspection.FrameStation(Station,Bench,Bay);
+                return;
+            }
             ApplyStationPose();
         }
 
@@ -399,10 +418,10 @@ namespace CarRepair
                 case ServiceStation.Lift: p += new Vector3(2.02f,0,.24f); forward = new Vector3(-.42f,0,-.24f); break;
                 case ServiceStation.Desk: p = new Vector3(-2.85f,0,-3.7f); forward = Vector3.forward; break;
                 case ServiceStation.Hood:
-                    if(ActiveJob is FirstSedanJob)
+                    if(ActiveJob is FirstSedanJob first)
                     {
-                        p=new Vector3(5.05f,0,-5.16f);
-                        forward=new Vector3(-1,0,.30f);
+                        p=first.Car.Point(new Vector3(-.12f,0,3.75f));
+                        forward=-first.Car.Frame.forward;
                         break;
                     }
                     var latch = Sedan.GetComponentInChildren<HoodLatch>(true);

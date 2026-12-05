@@ -17,7 +17,7 @@ Shader "CarRepair/Sedan Wash Mud"
         Tags { "Queue"="Transparent+5" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
         Pass
         {
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend One OneMinusSrcAlpha
             ZWrite Off
             Cull Back
             Offset -1, -1
@@ -145,18 +145,13 @@ Shader "CarRepair/Sedan Wash Mud"
                 // in world vertical, independent of the headset and the door's mesh UVs.
                 float wander=(rivulets.r-.5)*.003;
                 float2 runoffUV=float2(uvw.z+wander,(clamp(uvw.y,.00625,.99375)+flank)*.5);
-                half2 runoff=SAMPLE_TEXTURE2D(_DoorRunoff,sampler_DoorRunoff,runoffUV).rg*side;
-                // Running water can change the tint of existing mud, but cannot deposit
-                // a new opaque layer on lightly soiled or already rinsed paint.
+                half scour=SAMPLE_TEXTURE2D(_DoorRunoff,sampler_DoorRunoff,runoffUV).g*side;
                 half remaining=saturate(coating*_Film*_Residue*(1-rinsed));
-                half dirtAlpha=remaining*(1-saturate(runoff.g));
-                half slurry=smoothstep(.006,.40,runoff.r)*dirtAlpha;
+                half dirtAlpha=remaining*(1-saturate(scour));
                 half water=smoothstep(.015,.77,surface.g)*rinsed*step(.99,_Film);
                 clip(max(dirtAlpha,water)-.004);
-                half3 baseColor=lerp(dirt,clayColor,crust)*diffuse;
-                half3 liquid=lerp(half3(.103,.079,.056),half3(.257,.199,.133),runoff.r)*diffuse;
-                half3 pigment=liquid*slurry+baseColor*(dirtAlpha-slurry);
-                half alpha=dirtAlpha;
+                // Dirt attenuates the paint under it. Water only adds reflected light.
+                half3 color=lerp(dirt,clayColor,crust)*diffuse*dirtAlpha;
                 if(water>.004)
                 {
                     half3 view=GetWorldSpaceNormalizeViewDir(i.world);
@@ -167,10 +162,9 @@ Shader "CarRepair/Sedan Wash Mud"
                     Light key=GetMainLight();
                     half glint=pow(saturate(dot(reflected,key.direction)),96);
                     half strength=water*(1-dirtAlpha);
-                    pigment+=strength*specular*(room+key.color*glint);
-                    alpha+=strength*specular;
+                    color+=strength*specular*(room+key.color*glint);
                 }
-                return half4(pigment/max(alpha,.0001h),alpha);
+                return half4(color,dirtAlpha);
             }
             ENDHLSL
         }
