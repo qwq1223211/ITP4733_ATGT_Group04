@@ -176,19 +176,24 @@ namespace CarRepair
             rack.localRotation=Quaternion.Euler(0,90,0);
             BuildBench(stand);
             BuildTyre(vanVisual.transform.Find("Right rear wheel"));
-            tyreTag=Node(axle,"Tyre condition tag",V(.147f,.213f,0));
+            tyreTag=Node(axle,"Tyre condition tag",V(.147f,.38f,0));
             tyreTag.localRotation=Quaternion.Euler(0,-90,0);
-            Box(tyreTag,"Tag backing",Vector3.zero,V(.155f,.036f,.002f),Iron).GetComponent<Collider>().enabled=false;
-            tyreTagText=Text(tyreTag,WorkshopLocale.Tr("LOW TYRE","胎压过低"),V(0,0,-.002f),.024f);
+            Box(tyreTag,"Tag backing",Vector3.zero,V(.155f,.034f,.002f),Iron).GetComponent<Collider>().enabled=false;
+            tyreTagText=Text(tyreTag,WorkshopLocale.Tr("LOW TYRE","胎压过低"),V(0,0,-.002f),.022f);
             tyreTagText.color=Amber;
             WorkshopLocale.Apply(tyreTagText);
             mountedGauge=Node(axle,"Long-reach delivery gauge",V(.30f,.48f,.09f));
             mountedGauge.localRotation=Quaternion.Euler(0,-90,0);
             Vector3 valve=mountedGauge.InverseTransformPoint(visibleCore.position);
-            Rod(mountedGauge,"Gauge extension",valve,Vector3.zero,.014f,.014f,Alloy);
-            Box(mountedGauge,"Pressure gauge housing",Vector3.zero,V(.14f,.079f,.044f),Iron);
+            Rod(mountedGauge,"Gauge extension",valve,Vector3.zero,.014f,.014f,Alloy).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.ChromeSteel;
+            var gBox=Box(mountedGauge,"Pressure gauge housing",Vector3.zero,V(.14f,.079f,.044f),Iron);
+            gBox.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            gBox.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
             mountedReadout=Text(mountedGauge,"-- kPa",V(0,.009f,-.026f),.022f);
-            readingHandle=Key(mountedGauge,"Read installed pressure",V(0,-.063f,-.012f),V(.085f,.040f,.042f),Amber,ReadInstalledPressure).transform;
+            var readBtn=Key(mountedGauge,"Read installed pressure",V(0,-.063f,-.012f),V(.085f,.040f,.042f),Amber,ReadInstalledPressure);
+            readBtn.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            readBtn.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
+            readingHandle=readBtn.transform;
             Refresh();
         }
 
@@ -230,7 +235,7 @@ namespace CarRepair
                     }
                 }
             }
-            control=Node(lift,"Lift pendant",V(1.70f,1.20f,0));
+            control=Node(lift,"Lift pendant",V(1.70f,1.12f,0));
             control.localRotation=Quaternion.Euler(0,-90,0);
             var enc=Box(control,"Control enclosure",Vector3.zero,V(.32f,.36f,.084f),Iron);
             enc.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
@@ -276,8 +281,14 @@ namespace CarRepair
         {
             spinAxis=Node(stand,"Crank axis",V(0,.73f,-.226f));
             crank=Node(spinAxis,"Inspection crank",Vector3.zero);
-            Box(crank,"Crank arm",V(.096f,0,0),V(.201f,.025f,.023f),Alloy);
+            var armGo=Box(crank,"Crank arm",V(.096f,0,0),V(.201f,.025f,.023f),Alloy);
+            armGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            armGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.ChromeSteel;
             var handle=Disc(crank,"Turn wheel handle",V(.189f,0,-.034f),.047f,.093f,Amber);
+            handle.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.BuildKnurledKnobMesh(1f,2f);
+            handle.transform.localRotation=Quaternion.identity;
+            handle.transform.localScale=V(.047f,.047f,.0465f);
+            if (handle.TryGetComponent<CapsuleCollider>(out var handleCap)) handleCap.direction=2;
             handle.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
             crankGrip=handle.transform;
             spin=new FleetTurn(handle,spinAxis);
@@ -341,7 +352,7 @@ namespace CarRepair
             coreCarrier=replacement.gameObject;
             spare=Pickable(replacement,sleeveGripCol,ReleaseSpare);
             spare.CanGrab=()=>test.EmptyStem;
-            oldCore=Box(baseplate,"Removed core in catch tray",V(.065f,.125f,.012f),V(.012f,.014f,.051f),Red);
+            oldCore=WorkshopToolModels.BuildRemovedCoreVisuals(baseplate,V(.065f,.125f,.012f));
             oldCore.SetActive(false);
         }
         void BuildTyre(Transform wheelModel)
@@ -356,11 +367,7 @@ namespace CarRepair
             grip.size=V(.216f,.63f,.63f);
             stem=Node(wheel,"Valve stem",V(.128f,-.214f,.091f));
             BuildLeakSound();
-            var baseRubber=Disc(stem,"Valve stem rubber",Vector3.zero,.035f,.047f,Recess);
-            baseRubber.transform.localRotation=Quaternion.Euler(0,0,90);
-            visibleCore=Node(stem,"Fitted valve core",V(.026f,0,0));
-            var core=Disc(visibleCore,"Valve pin",Vector3.zero,.019f,.022f,Amber);
-            core.transform.localRotation=Quaternion.Euler(0,0,90);
+            WorkshopToolModels.BuildValveStemVisuals(stem,out visibleCore);
             wetSpot=Disc(stem,"Valve test film",V(.026f,0,0),.058f,.004f,Teal);
             wetSpot.transform.localRotation=Quaternion.Euler(0,0,90);
             wetSpot.SetActive(false);
@@ -451,6 +458,11 @@ namespace CarRepair
             if(shift.Paused) { escapingAir.volume=0; return; }
             MoveLift(Time.deltaTime);
             if(!Moving) RefreshLiftReadout();
+            if(tyreTag)
+            {
+                bool showTyreTag=place==Place.Hub && !test.Replaced && shift.ShowingHint;
+                if(tyreTag.gameObject.activeSelf!=showTyreTag) tyreTag.gameObject.SetActive(showTyreTag);
+            }
             if(shift.PanelOpen) return;
             if(epoch!=shift.Player.TrackingEpoch)
             { epoch=shift.Player.TrackingEpoch; coreEngaged=fluidTouch=false; coreTurn=0; SocketFastener.Disengage(ref engagedLug,pawl); }
@@ -610,7 +622,9 @@ namespace CarRepair
             if(test.ValveBubbles && !celebratedBubble) { celebratedBubble=true; WorkshopAtmosphere.CelebrateStep(stem.position); }
             if(test.Passed && !celebratedSeal) { celebratedSeal=true; WorkshopAtmosphere.CelebrateStep(stem.position); }
             bool verified=ready && mountedReading;
-            tyreTag.gameObject.SetActive(place==Place.Hub && !test.Replaced);
+            // Hide floating "LOW TYRE" tag during normal exploration (the flattened sidewall mesh shows it physically);
+            // surface only when player requests a hint (X/A or Show me).
+            tyreTag.gameObject.SetActive(place==Place.Hub && !test.Replaced && shift.ShowingHint);
             if(tyreTagText) SetLocalizedText(tyreTagText,WorkshopLocale.Tr("LOW TYRE","胎压过低"));
             mountedGauge.gameObject.SetActive(ready);
             mountedReadout.text=verified?Mathf.RoundToInt(sampledPressure)+" kPa":"-- kPa";
@@ -620,7 +634,7 @@ namespace CarRepair
             {
                 var lug = lugs[i];
                 lug.SuggestedLoosen = !test.Passed;
-                lug.Head.GetComponent<Renderer>().sharedMaterial = lug.Steps == 2 ? WorkshopToolModels.ChromeSteel : WorkshopToolModels.SafetyOrange;
+                lug.Head.GetComponent<Renderer>().sharedMaterial = lug.Steps == 2 ? WorkshopToolModels.ChromeSteel : WorkshopToolModels.MachinedBrass;
                 lug.Socket.gameObject.SetActive(place == Place.Hub);
             }
             visibleCore.gameObject.SetActive(!test.EmptyStem);

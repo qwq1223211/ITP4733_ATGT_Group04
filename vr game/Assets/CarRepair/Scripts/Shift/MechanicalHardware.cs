@@ -9,20 +9,7 @@ namespace CarRepair
     {
         internal static Mesh MakeHexHead()
         {
-            var mesh=new Mesh {name="Forged hex head"};
-            var points=new System.Collections.Generic.List<Vector3>();
-            var indices=new System.Collections.Generic.List<int>();
-            for(int side=0;side<6;side++)
-            {
-                float a=side*Mathf.PI/3f,b=(side+1)*Mathf.PI/3f;
-                var r=new Vector3(Mathf.Cos(a)*.5f,0,Mathf.Sin(a)*.5f);
-                var t=new Vector3(Mathf.Cos(b)*.5f,0,Mathf.Sin(b)*.5f);
-                int v=points.Count;
-                points.AddRange(new[]{r-Vector3.up,r+Vector3.up,t+Vector3.up,t-Vector3.up,Vector3.up,t+Vector3.up,r+Vector3.up});
-                indices.AddRange(new[]{v,v+1,v+2,v,v+2,v+3,v+4,v+5,v+6});
-            }
-            mesh.SetVertices(points); mesh.SetTriangles(indices,0); mesh.RecalculateNormals(); mesh.RecalculateBounds();
-            return mesh;
+            return UnityEngine.Object.Instantiate(WorkshopToolModels.BuildAcornLugNutMesh());
         }
 
         public static readonly Color Steel = new Color32(155, 167, 174, 255);
@@ -145,11 +132,15 @@ namespace CarRepair
         {
             this.state = state;
             Socket = MechanicalHardware.Anchor(parent, name, local);
-            Cylinder(Socket, "Captive washer", Vector3.zero, new Vector3(.045f,.003f,.045f), MechanicalHardware.Iron);
-            Head = Cylinder(Socket, "Socket head", Vector3.up * .012f, new Vector3(.027f,.009f,.027f), MechanicalHardware.Steel).transform;
-            // Paint on the head rotates with its two stages of travel.
-            Box(Socket, "Witness reference", new Vector3(0,.005f,.020f), new Vector3(.005f,.003f,.008f), MechanicalHardware.Orange);
-            Box(Head, "Witness stripe", new Vector3(0,1.06f,.22f), new Vector3(.18f,.10f,.47f), MechanicalHardware.Orange);
+            var washer = Cylinder(Socket, "Captive washer", Vector3.zero, new Vector3(.042f,.003f,.042f), MechanicalHardware.Iron);
+            washer.GetComponent<Renderer>().sharedMaterial = WorkshopToolModels.DarkGunmetal;
+            Head = Cylinder(Socket, "Socket head", Vector3.up * .012f, new Vector3(.028f,.010f,.028f), MechanicalHardware.Steel).transform;
+            Head.GetComponent<Renderer>().sharedMaterial = WorkshopToolModels.ChromeSteel;
+            // Subtle flush mechanic's torque-seal witness marks that rotate cleanly with bolt travel.
+            var wRef = Box(Socket, "Witness reference", new Vector3(0,.0035f,.0165f), new Vector3(.0032f,.0016f,.0055f), MechanicalHardware.Orange);
+            wRef.GetComponent<Collider>().enabled = false;
+            var wStripe = Box(Head, "Witness stripe", new Vector3(0,1.02f,.14f), new Vector3(.11f,.06f,.28f), MechanicalHardware.Orange);
+            wStripe.GetComponent<Collider>().enabled = false;
             start = Head.localPosition;
             Draw();
         }

@@ -371,7 +371,8 @@ namespace CarRepair
                     else
                     {
                         Vector3 mid=(feet+head)*.5f;
-                        Vector3 closest=col.ClosestPoint(mid);
+                        bool supportsClosest=!(col is MeshCollider meshCol) || meshCol.convex;
+                        Vector3 closest=supportsClosest ? col.ClosestPoint(mid) : col.bounds.ClosestPoint(mid);
                         Vector3 away=Vector3.ProjectOnPlane(mid-closest,Vector3.up);
                         if (away.sqrMagnitude<1e-6f) away=Vector3.ProjectOnPlane(mid-col.bounds.center,Vector3.up);
                         if (away.sqrMagnitude>1e-6f)
@@ -577,11 +578,9 @@ namespace CarRepair
 
         internal Vector3 WaistPosition(float height)
         {
-            if (shift.ActiveJob is FirstSedanJob)
-                return new Vector3(Head.position.x,height,Head.position.z);
-            // Leaning over the hood moves the head much farther than the hips.
-            Vector3 lean=Vector3.ProjectOnPlane(Head.position-landing,Vector3.up);
-            return new Vector3(landing.x,height,landing.z)+Vector3.ClampMagnitude(lean,.10f);
+            // Follow the player's actual head XZ across all 3 vehicles so room-scale steps
+            // never leave the tool belt stranded beside the cart or lift; FitPocket keeps it clear of benches/cars.
+            return new Vector3(Head.position.x,height,Head.position.z);
         }
 
         readonly RaycastHit[] pocketHits=new RaycastHit[48];

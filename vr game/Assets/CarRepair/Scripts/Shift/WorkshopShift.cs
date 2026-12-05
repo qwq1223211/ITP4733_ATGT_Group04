@@ -526,9 +526,9 @@ namespace CarRepair
             }
             else if (station == ServiceStation.Cabin)
             {
-                // Place the parts cart beside the player's front-right instead of behind their spine.
-                position = Bay.position + new Vector3(1.68f,0,.95f);
-                rotation = Quaternion.Euler(0,-125f,0);
+                // Place the parts cart rear-right of the doorway — completely clear of the swung open green passenger door.
+                position = Bay.position + new Vector3(1.52f,0,-.88f);
+                rotation = Quaternion.Euler(0,-40f,0);
             }
             else if (station == ServiceStation.Lift || station == ServiceStation.Wheel)
                 position = Bay.position + new Vector3(1.39f,0,-2.58f);
@@ -544,9 +544,9 @@ namespace CarRepair
             switch (station)
             {
                 case ServiceStation.Bench: p = Bench.position + Vector3.right*.64f; break;
-                case ServiceStation.Cabin: p += new Vector3(1.54f,0,.075f); break;
+                case ServiceStation.Cabin: p += new Vector3(1.48f,0,.14f); forward = new Vector3(-1f,0,.16f); break;
                 case ServiceStation.Wheel: p += new Vector3(1.66f,0,-1.25f); break;
-                case ServiceStation.Lift: p += new Vector3(2.12f,0,.24f); forward = new Vector3(-.42f,0,-.24f); break;
+                case ServiceStation.Lift: p += new Vector3(2.38f,0,.36f); forward = new Vector3(-.85f,0,-.32f); break;
                 case ServiceStation.Desk: p = new Vector3(-2.85f,0,-3.7f); forward = Vector3.forward; break;
                 case ServiceStation.Hood:
                     if(ActiveJob is FirstSedanJob first)

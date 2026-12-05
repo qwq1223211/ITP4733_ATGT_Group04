@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
-using UnityEngine.XR;
 
 namespace CarRepair
 {
@@ -24,7 +23,7 @@ namespace CarRepair
         int angle;
         public Texture Feed => feed;
         public bool Spectating => spectator && spectator.enabled;
-        public bool ExtraDisplay => Display.displays.Length > 1 || XRSettings.isDeviceActive;
+        public bool ExtraDisplay => Display.displays.Length > 1;
         Vector3 spectatorEye=new Vector3(3.8f,2.7f,-4.3f), spectatorTarget=new Vector3(-.45f,1f,.42f);
 
         public void Show(Transform workpiece)
@@ -146,7 +145,7 @@ namespace CarRepair
 
         public void ToggleSpectator()
         {
-            if (!ExtraDisplay) return;
+            if (Display.displays.Length <= 1) return;
             if (!spectator)
             {
                 var point = WorkshopProps.Node(transform,"Workshop spectator camera",Vector3.zero);
@@ -156,11 +155,11 @@ namespace CarRepair
                 spectator.stereoTargetEye = StereoTargetEyeMask.None;
                 spectator.GetUniversalAdditionalCameraData().allowXRRendering=false;
                 spectator.depth = Camera.main ? Camera.main.depth+10 : 10;
-                spectator.targetDisplay = Display.displays.Length>1?1:0;
+                spectator.targetDisplay = 1;
                 spectator.fieldOfView = 57f;
                 spectator.cullingMask &= ~(1 << PreviewLayer);
                 spectator.enabled = false;
-                if(spectator.targetDisplay==1) Display.displays[1].Activate();
+                Display.displays[1].Activate();
             }
             spectator.enabled = !spectator.enabled;
         }

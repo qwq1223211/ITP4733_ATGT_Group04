@@ -24,7 +24,9 @@ namespace CarRepair
 
         protected void LateUpdate()
         {
-            var target=shift && !shift.Paused && !shift.PanelOpen ? HintAnchor : null;
+            // Match Car #1's discovery flow: let the player explore and diagnose faults physically inside
+            // the vehicle without spoiling every step; show the floating target tag only when help is requested (X/A or Show me).
+            var target=shift && !shift.Paused && !shift.PanelOpen && shift.ShowingHint ? HintAnchor : null;
             var head=shift && shift.Player ? shift.Player.Head : null;
             if (!target || !head)
             {

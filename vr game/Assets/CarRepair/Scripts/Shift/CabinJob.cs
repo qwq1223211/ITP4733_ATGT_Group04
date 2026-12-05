@@ -17,10 +17,10 @@ namespace CarRepair
         TextMeshPro rigDisplay, dialNumber, ventState;
         AudioSource blower, testBlower;
         AudioClip motorSound;
-        Transform impeller;
+        Transform impeller, cabinImpeller;
         Mesh bladeMesh, guardMesh;
         Transform corrosion;
-        float impellerSpeed;
+        float impellerSpeed, cabinImpellerSpeed;
         Place place;
         bool acc=true, rigPower, plug=true, open, brushOnTrack;
         bool celebratedClean, celebratedBench, celebratedCircuit;
@@ -99,9 +99,15 @@ namespace CarRepair
             var body=Own(shift.Bay,"Marlin hatchback",Vector3.up*.10f);
             Instantiate(FleetVehicleLibrary.Load().hatchback,body,false);
             vehicleMaterials=WorkshopToolModels.UpgradeFleetVehicleMaterials(body);
-            // Nest the passenger service console cleanly inside the open cabin dash (no window/roof protrusion).
-            var panel=Node(body,"Passenger service fascia",V(.74f,.88f,.075f));
-            panel.localRotation=Quaternion.Euler(0,-90,0);
+            // Mount the HVAC service fascia genuinely INSIDE the hatchback passenger dashboard
+            // facing slightly toward the open passenger doorway (unobstructed line-of-sight & reach).
+            var panel=Node(body,"Passenger service fascia",V(.54f,.80f,.24f));
+            panel.localRotation=Quaternion.Euler(12f,-66f,0f);
+            // Molded automotive dash cowling blending the console into the cabin interior.
+            var cowl=Box(panel,"Dash cowl",V(0,.032f,.068f),V(.44f,.30f,.12f),Recess);
+            cowl.GetComponent<Collider>().enabled=false;
+            cowl.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            cowl.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
             var surround=Box(panel,"Fascia surround",V(0,0,.025f),V(.40f,.26f,.10f),Iron);
             surround.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
             surround.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
@@ -111,6 +117,7 @@ namespace CarRepair
             Box(panel,"Module cavity",V(0,-.025f,-.029f),V(.219f,.126f,.014f),Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
             fascia=Node(panel,"Car socket",V(0,-.032f,-.083f));
             BuildVent(panel);
+            BuildCabinBlower(body);
             var accGo=Key(panel,"Accessory power",V(-.152f,-.023f,-.075f),V(.052f,.072f,.034f),Amber,ToggleAccessory);
             accGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
             accGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
@@ -228,7 +235,11 @@ namespace CarRepair
         {
             Box(panel,"Vent recess",V(0,.085f,-.051f),V(.19f,.063f,.028f),Recess);
             for (int i=0;i<4;i++) Box(panel,"Vent louvre",V(0,.064f+i*.014f,-.070f),V(.18f,.004f,.016f),Alloy);
-            ventState=Text(panel,"FAN 2",V(-.026f,.136f,-.078f),.022f);
+            // Compact recessed automotive LCD display embedded inside the dash bezel (no floating spoiler sign).
+            var lcdBezel=Box(panel,"Dash LCD bezel",V(-.135f,.085f,-.032f),V(.078f,.032f,.010f),Recess);
+            lcdBezel.GetComponent<Collider>().enabled=false;
+            lcdBezel.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
+            ventState=Text(panel,"FAN 2",V(-.135f,.085f,-.039f),.0125f);
             WorkshopLocale.Apply(ventState);
             var pin=Node(panel,"Airflow ribbon pin",V(.072f,.109f,-.081f));
             for (int i=0;i<ribbons.Length;i++)
@@ -244,6 +255,35 @@ namespace CarRepair
             motorSound=AudioClip.Create("Cabin blower under load",rate,1,rate,false);
             motorSound.SetData(data,0);
             blower=MotorAudio(panel);
+        }
+
+        void BuildCabinBlower(Transform body)
+        {
+            // Real under-dash passenger footwell blower motor housing & live spinning squirrel-cage fan
+            // so players can physically look inside the car cabin to inspect both the dash console and blower unit.
+            var housing=Node(body,"Under-dash cabin blower",V(.44f,.54f,.35f));
+            housing.localRotation=Quaternion.Euler(18f,-66f,0f);
+            var scroll=Disc(housing,"Cabin blower scroll",Vector3.zero,.175f,.072f,Iron);
+            scroll.GetComponent<Collider>().enabled=false;
+            scroll.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
+            var duct=Rod(housing,"Dash air duct",V(0,.05f,.02f),V(.06f,.22f,-.04f),.068f,.046f,Recess);
+            duct.GetComponent<Collider>().enabled=false;
+            duct.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
+            var well=Disc(housing,"Cabin blower well",V(0,0,-.034f),.152f,.008f,Recess);
+            well.GetComponent<Collider>().enabled=false;
+            cabinImpeller=Node(housing,"Cabin blower impeller",V(0,0,-.042f));
+            if (!bladeMesh) bladeMesh=BuildBlades();
+            cabinImpeller.gameObject.AddComponent<MeshFilter>().sharedMesh=bladeMesh;
+            cabinImpeller.gameObject.AddComponent<MeshRenderer>().sharedMaterials=new[]{WorkshopToolModels.BrushedAlloy,WorkshopToolModels.SafetyOrange};
+            cabinImpeller.localScale=Vector3.one*.82f;
+            var hub=Disc(cabinImpeller,"Cabin motor hub",V(0,0,-.004f),.036f,.020f,Teal);
+            hub.GetComponent<Collider>().enabled=false;
+            hub.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
+            if (!guardMesh) guardMesh=BuildGuard();
+            var guard=Node(housing,"Cabin blower guard",V(0,0,-.056f));
+            guard.gameObject.AddComponent<MeshFilter>().sharedMesh=guardMesh;
+            guard.gameObject.AddComponent<MeshRenderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
+            guard.localScale=Vector3.one*.84f;
         }
         AudioSource MotorAudio(Transform at)
         {
@@ -262,13 +302,13 @@ namespace CarRepair
             var inlet=Disc(shroud,"Recessed motor housing",V(0,0,-.035f),.177f,.008f,Recess);
             inlet.GetComponent<Collider>().enabled=false;
             impeller=Node(shroud,"Bench blower impeller",V(0,0,-.052f));
-            bladeMesh=BuildBlades();
+            if (!bladeMesh) bladeMesh=BuildBlades();
             impeller.gameObject.AddComponent<MeshFilter>().sharedMesh=bladeMesh;
             impeller.gameObject.AddComponent<MeshRenderer>().sharedMaterials=new[]{WorkshopProps.Finish(Alloy),WorkshopProps.Finish(Amber)};
             var hub=Disc(impeller,"Motor hub",V(0,0,-.005f),.040f,.024f,Teal);
             hub.GetComponent<Collider>().enabled=false;
             var guard=Node(shroud,"Fixed intake guard",V(0,0,-.076f));
-            guardMesh=BuildGuard();
+            if (!guardMesh) guardMesh=BuildGuard();
             guard.gameObject.AddComponent<MeshFilter>().sharedMesh=guardMesh;
             guard.gameObject.AddComponent<MeshRenderer>().sharedMaterial=WorkshopProps.Finish(Iron);
             for(int i=0;i<3;i++)
@@ -431,6 +471,12 @@ namespace CarRepair
             float rampTime=Mathf.Min(dt,Mathf.Abs(targetSpeed-priorSpeed)/acceleration);
             float angle=(priorSpeed+impellerSpeed)*.5f*rampTime + impellerSpeed*(dt-rampTime);
             impeller.Rotate(0,0,-angle,Space.Self);
+            if (cabinImpeller)
+            {
+                float cabinTarget=airflow ? (detent==1?160f:detent==2?310f:480f) : 0f;
+                cabinImpellerSpeed=Mathf.MoveTowards(cabinImpellerSpeed,cabinTarget,(cabinTarget>cabinImpellerSpeed?980f:680f)*dt);
+                cabinImpeller.Rotate(0,0,-cabinImpellerSpeed*dt,Space.Self);
+            }
             float fanSpeed=impellerSpeed/465f;
             testBlower.volume=fanSpeed*.65f; testBlower.pitch=.57f+fanSpeed*.73f;
             windTime+=dt;
@@ -555,11 +601,13 @@ namespace CarRepair
             else
             {
                 goal=acc
-                    ? WorkshopLocale.Tr("Check speed 2 dropout, then turn ACC off","观察 2 档断风，再关闭 ACC")
+                    ? (circuit.CarDropout
+                        ? WorkshopLocale.Tr("Speed 2 cut out — turn ACC off to pull switch","已发现 2 档断风：关闭 ACC 并拆下开关")
+                        : WorkshopLocale.Tr("Inspect cabin blower speeds inside car","查看车内仪表台与鼓风机各档出风"))
                     : WorkshopLocale.Tr("Remove the isolated blower switch","拆下已断电的鼓风机开关");
                 hint=acc
-                    ? WorkshopLocale.Tr("Switch between 1 / 2 / 3 (twist knob or tap teal button) to confirm speed 2 cuts out, then press ACC off.",
-                        "拧动旋钮（或点旁边的蓝绿键）切到 2 档确认断风，然后按橙色 ACC 断电。")
+                    ? WorkshopLocale.Tr("Look inside the open passenger cabin. Test speeds 1 / 2 / 3 (twist knob or tap teal button), watch the vent ribbon & footwell blower, then press ACC off.",
+                        "查看副驾车厢仪表台与下方鼓风机，逐档试切 1/2/3 档观察出风飘带与风机运转，确认故障后按橙色 ACC 断电。")
                     : WorkshopLocale.Tr("Press both amber tabs and the teal plug latch. Grip the switch housing and put it in the cart tray.",
                         "按下两侧橙色卡扣和青色插头锁扣，抓起开关放入工具车托盘。");
             }
@@ -573,10 +621,10 @@ namespace CarRepair
 
         void RefreshVentReadout()
         {
-            SetLocalizedText(ventState,circuit.Verified ? WorkshopLocale.Tr("AIRFLOW OK","出风正常") :
-                !acc || !plug ? WorkshopLocale.Tr("FAN OFF","风扇已关") :
-                circuit.CarDropout && !circuit.Repaired && detent==2 ? WorkshopLocale.Tr("FAN 2  /  CUTOUT","二档  /  断风") :
-                WorkshopLocale.Tr("FAN "+detent,"风扇 "+detent+" 档"));
+            // Authentic embedded HVAC LCD display (never spoils the fault in floating text).
+            SetLocalizedText(ventState,circuit.Verified ? WorkshopLocale.Tr("HVAC OK","出风正常") :
+                !acc || !plug ? WorkshopLocale.Tr("OFF","已关") :
+                WorkshopLocale.Tr("SPD "+detent,detent+" 档"));
         }
 
         void RefreshRigReadout(int output)

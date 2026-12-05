@@ -116,8 +116,10 @@ namespace CarRepair
             pawl = WorkshopProps.Button(switchBase,Reverse);
             pawl.colliders.Clear();
             pawl.colliders.Add(pawlCol);
-            setting = WorkshopProps.Label(t,"TIGHTEN",new Vector3(0,.010f,.072f),.0064f);
+            setting = WorkshopProps.Label(t,"TIGHTEN",new Vector3(0,.0072f,.074f),.0062f);
             setting.transform.localRotation = Quaternion.Euler(90,0,0);
+            setting.color = new Color32(20,26,30,255);
+            setting.fontStyle = TMPro.FontStyles.Bold;
             item.SetActive(true);
             WorkshopLocale.Apply(setting);
             SetDirection(false);

@@ -411,7 +411,11 @@ namespace CarRepair
                 !hold && candidate is WorkshopPushButton, tracked && Down(thumbTouch), tracked && Down(indexTouch), Time.unscaledDeltaTime);
             if (!tracked && hasEverTracked && (!player.ServicingFirstSedan || (device!=null && HoldsPart))) ShowTrackingHint();
             else if (tracked && !player.ServicingFirstSedan && Time.unscaledTime < helpUntil)
-                PutPrompt(left ? "X  •  Help" : "A  •  Help",transform.position + Vector3.up * .07f);
+            {
+                WorkshopLocale.Apply(prompt);
+                PutPrompt(left ? WorkshopLocale.Tr("X  •  Help", "X 键 • 提示") : WorkshopLocale.Tr("A  •  Help", "A 键 • 提示"),
+                    transform.position + Vector3.up * .07f);
+            }
         }
 
         void FindTarget()
@@ -433,7 +437,8 @@ namespace CarRepair
                 bool button = target is WorkshopPushButton;
                 if (!(target is IXRSelectInteractable selectable)) continue;
                 Vector3 probe = button ? finger : palm;
-                Vector3 point = col.ClosestPoint(probe);
+                bool supportsClosest = !(col is MeshCollider meshCol) || meshCol.convex;
+                Vector3 point = supportsClosest ? col.ClosestPoint(probe) : col.bounds.ClosestPoint(probe);
                 float distance = Vector3.Distance(point, probe);
                 if (distance > (button ? .055f : .083f)) continue;
                 bool isStowedBelt = player.IsBeltTool(selectable) &&
@@ -602,7 +607,10 @@ namespace CarRepair
         void ShowTrackingHint()
         {
             if (!player.Head || player.Suspended) return;
-            PutPrompt(left ? "Bring left hand forward" : "Bring right hand forward",
+            WorkshopLocale.Apply(prompt);
+            PutPrompt(left
+                ? WorkshopLocale.Tr("Bring left hand forward", "请将左手移至视野前方")
+                : WorkshopLocale.Tr("Bring right hand forward", "请将右手移至视野前方"),
                 player.Head.TransformPoint(new Vector3(left ? -.14f : .14f, -.16f, .54f)));
         }
 

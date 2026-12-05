@@ -21,15 +21,18 @@ namespace CarRepair
             meshes.Clear();
         }
 
-        public static Material ChromeSteel => Mat("ChromeSteel", new Color32(214, 222, 226, 255), .92f, .84f);
-        public static Material BrushedAlloy => Mat("BrushedAlloy", new Color32(184, 194, 198, 255), .82f, .68f);
-        public static Material DarkGunmetal => Mat("DarkGunmetal", new Color32(46, 54, 60, 255), .72f, .56f);
-        public static Material MachinedBrass => Mat("MachinedBrass", new Color32(212, 166, 74, 255), .88f, .74f);
-        public static Material TitaniumGold => Mat("TitaniumGold", new Color32(252, 206, 82, 255), .90f, .82f);
+        // Tuned satin-PBR metallic values for indoor workshop lighting (keeps chrome/brass gleaming bright
+        // instead of darkening to charcoal without an outdoor reflection probe).
+        public static Material ChromeSteel => Mat("ChromeSteel", new Color32(232, 238, 244, 255), .42f, .82f);
+        public static Material BrushedAlloy => Mat("BrushedAlloy", new Color32(204, 212, 218, 255), .34f, .68f);
+        public static Material DarkGunmetal => Mat("DarkGunmetal", new Color32(58, 66, 72, 255), .38f, .54f);
+        public static Material MachinedBrass => Mat("MachinedBrass", new Color32(238, 190, 86, 255), .46f, .76f);
+        public static Material TitaniumGold => Mat("TitaniumGold", new Color32(255, 218, 96, 255), .50f, .84f);
         public static Material MatteRubber => Mat("MatteRubber", new Color32(34, 40, 44, 255), .04f, .22f);
-        public static Material AnodizedTeal => Mat("AnodizedTeal", new Color32(44, 168, 158, 255), .35f, .64f);
-        public static Material AnodizedCyan => Mat("AnodizedCyan", new Color32(88, 224, 240, 255), .45f, .76f);
-        public static Material SafetyOrange => Mat("SafetyOrange", new Color32(232, 134, 44, 255), .18f, .52f);
+        public static Material AnodizedTeal => Mat("AnodizedTeal", new Color32(44, 168, 158, 255), .30f, .64f);
+        public static Material AnodizedCyan => Mat("AnodizedCyan", new Color32(88, 224, 240, 255), .38f, .76f);
+        public static Material SafetyOrange => Mat("SafetyOrange", new Color32(238, 132, 38, 255), .14f, .54f);
+        public static Material MechanicRed => Mat("MechanicRed", new Color32(208, 52, 42, 255), .14f, .52f);
         public static Material DialFace => Mat("DialFace", new Color32(238, 242, 240, 255), .02f, .65f);
         public static Material DialNeedle => Mat("DialNeedle", new Color32(214, 58, 48, 255), .10f, .45f);
         public static Material FibreBristle => Mat("FibreBristle", new Color32(236, 234, 218, 255), .0f, .18f);
@@ -271,120 +274,144 @@ namespace CarRepair
         }
 
         // =========================================================================
-        // 1. REVERSIBLE SOCKET RATCHET (WorkshopBelt)
-        //    Exact physical envelope match for WorkshopToolContact probes & Tip at (0, -.043, .133)
+        // 1. REVERSIBLE SOCKET RATCHET (WorkshopBelt — shared by ALL 3 cars!)
+        //    Sculpted pro mechanic's teardrop satin-chrome ratchet + ergonomic two-tone grip + deep socket.
+        //    Exact physical envelope match for WorkshopToolContact probes & Tip at (0, -.043, .133).
         // =========================================================================
         public static void BuildRatchetVisuals(Transform root, List<Renderer> accentRenderers)
         {
-            // Contoured ergonomic vulcanized rubber handle (z: -0.056 -> +0.052)
-            var gripMesh = GetOrBuild("RatchetGrip", () => Lathe(new[]
+            // Contoured ergonomic vulcanized rubber handle with molded finger swell & front guard bolster (z: -0.056 -> +0.052)
+            var gripMesh = GetOrBuild("RatchetGripV2", () => Lathe(new[]
             {
-                new Ring(-.056f, .009f),
-                new Ring(-.053f, .0158f),
-                new Ring(-.046f, .0168f),
-                new Ring(-.028f, .0156f),
-                new Ring(-.004f, .0172f),
-                new Ring(.018f, .0162f),
-                new Ring(.038f, .0154f),
-                new Ring(.046f, .0178f), // Front finger bolster
-                new Ring(.052f, .0135f),
-            }, 18, alongY: false, capStart: true, capEnd: true, fluteDepth: .0007f, fluteCount: 12));
+                new Ring(-.054f, .0115f, false, 1.08f, .92f),
+                new Ring(-.048f, .0158f, false, 1.08f, .92f),
+                new Ring(-.034f, .0164f, false, 1.08f, .92f),
+                new Ring(-.012f, .0152f, false, 1.06f, .90f), // Finger waist
+                new Ring(.012f, .0168f, false, 1.08f, .92f),  // Palm swell
+                new Ring(.036f, .0150f, false, 1.06f, .90f),
+                new Ring(.046f, .0182f, false, 1.10f, .94f),  // Front finger bolster
+                new Ring(.052f, .0130f, false, 1.04f, .92f),
+            }, 20, alongY: false, capStart: true, capEnd: true, fluteDepth: .0008f, fluteCount: 14));
             AttachMesh(root, "Rubber grip", gripMesh, MatteRubber);
 
-            // Recessed knurled grip rings (single combined mesh for accent/upgrade tinting!)
-            var ringsMesh = GetOrBuild("RatchetAccentRings", () =>
+            // High-contrast mechanic grip inlay stripes + deep-socket size ID band (turns TitaniumGold with SpeedRatchet upgrade!)
+            var ringsMesh = GetOrBuild("RatchetAccentRingsV2", () =>
             {
-                var ring = Lathe(new[]
+                var sideInlay = BeveledBox(new Vector3(.0045f, .0115f, .076f), .0016f);
+                var bolsterRing = Lathe(new[]
                 {
-                    new Ring(-.0022f, .0160f),
-                    new Ring(-.0016f, .0175f),
-                    new Ring(.0016f, .0175f),
-                    new Ring(.0022f, .0160f),
-                }, 18);
-                var collar = Lathe(new[]
+                    new Ring(.0425f, .0170f, false, 1.09f, .93f),
+                    new Ring(.0455f, .0186f, false, 1.10f, .95f),
+                    new Ring(.0485f, .0172f, false, 1.09f, .93f),
+                }, 20);
+                var tailRing = Lathe(new[]
                 {
-                    new Ring(-.0018f, .0150f),
-                    new Ring(0f, .0164f),
-                    new Ring(.0018f, .0150f),
-                }, 18, alongY: true);
+                    new Ring(-.0485f, .0156f, false, 1.08f, .92f),
+                    new Ring(-.0455f, .0168f, false, 1.08f, .92f),
+                    new Ring(-.0425f, .0158f, false, 1.08f, .92f),
+                }, 20);
+                var socketBand = Lathe(new[]
+                {
+                    new Ring(-.0285f, .0150f),
+                    new Ring(-.0255f, .0166f),
+                    new Ring(-.0225f, .0150f),
+                }, 20, alongY: true);
                 return CombineParts(
-                    (ring, Matrix4x4.Translate(new Vector3(0, 0, -.036f))),
-                    (ring, Matrix4x4.Translate(new Vector3(0, 0, -.018f))),
-                    (ring, Matrix4x4.Translate(new Vector3(0, 0, 0f))),
-                    (ring, Matrix4x4.Translate(new Vector3(0, 0, .018f))),
-                    (ring, Matrix4x4.Translate(new Vector3(0, 0, .034f))),
-                    (collar, Matrix4x4.Translate(new Vector3(0, -.027f, .133f)))
+                    (sideInlay, Matrix4x4.Translate(new Vector3(.0165f, 0, -.004f))),
+                    (sideInlay, Matrix4x4.Translate(new Vector3(-.0165f, 0, -.004f))),
+                    (bolsterRing, Matrix4x4.identity),
+                    (tailRing, Matrix4x4.identity),
+                    (socketBand, Matrix4x4.Translate(new Vector3(0, 0, .133f)))
                 );
             });
             var accent = AttachMesh(root, "Knurled accent rings", ringsMesh, SafetyOrange);
             if (accentRenderers != null) accentRenderers.Add(accent.GetComponent<Renderer>());
 
-            // Drop-forged chrome I-beam shank + chamfered teardrop pear head + machined deep socket
-            var chromeMesh = GetOrBuild("RatchetChromeBody", () =>
+            // Gleaming satin-chrome drop-forged oval beam shank + sculpted teardrop pear head + fluted deep socket + tail cap
+            var chromeMesh = GetOrBuild("RatchetChromeBodyV2", () =>
             {
-                // Tapered chamfered forged shank (z: 0.048 -> 0.124)
-                var shank = BeveledBox(new Vector3(.018f, .0125f, .078f), .0028f);
-                // Side I-beam flange ribs for authentic forged chrome look
-                var flangeTop = BeveledBox(new Vector3(.0195f, .0032f, .064f), .001f);
-                // Chamfered teardrop pear head (centered at z=0.133, radius 0.0255)
+                // Sculpted tapered oval forged shank (smoothly flares from handle bolster into teardrop head!)
+                var ovalShank = Lathe(new[]
+                {
+                    new Ring(.049f, .0126f, false, 1.06f, .86f), // Bolster collar
+                    new Ring(.056f, .0102f, false, 1.08f, .72f), // Neck taper
+                    new Ring(.078f, .0094f, false, 1.12f, .64f), // Slim ergonomic waist
+                    new Ring(.104f, .0112f, false, 1.24f, .70f), // Teardrop flare
+                    new Ring(.118f, .0152f, false, 1.32f, .66f), // Pear shoulder blend
+                    new Ring(.128f, .0142f, false, 1.18f, .62f),
+                }, 20);
+                // Sculpted teardrop pear head (centered at z=0.133, rounded chamfered bevels)
                 var head = Lathe(new[]
                 {
-                    new Ring(-.0105f, .0215f),
-                    new Ring(-.0080f, .0255f),
-                    new Ring(.0080f, .0255f),
-                    new Ring(.0105f, .0215f),
-                }, 20, alongY: true);
-                // Neck fillet blending shank into pear head
-                var neck = Lathe(new[]
+                    new Ring(-.0108f, .0195f),
+                    new Ring(-.0092f, .0242f),
+                    new Ring(-.0065f, .0260f),
+                    new Ring(.0065f, .0260f),
+                    new Ring(.0092f, .0242f),
+                    new Ring(.0108f, .0195f),
+                }, 24, alongY: true);
+                // Chrome tail-cap with lanyard ferrule
+                var tailCap = Lathe(new[]
                 {
-                    new Ring(.049f, .0128f),
-                    new Ring(.055f, .0105f),
-                    new Ring(.060f, .0092f),
-                }, 14);
-                // Deep 6-point chrome socket with knurled spin collar & chamfered mouth (ascending Y: -0.043 -> -0.010)
+                    new Ring(-.059f, .0075f, false, 1.06f, .92f),
+                    new Ring(-.056f, .0118f, false, 1.08f, .92f),
+                    new Ring(-.052f, .0132f, false, 1.08f, .92f),
+                }, 18);
+                // Fluted 12-point deep chrome socket with knurled spin collar & chamfered drive mouth (ascending Y: -0.043 -> -0.010)
                 var socket = Lathe(new[]
                 {
-                    new Ring(-.043f, .0140f),
-                    new Ring(-.042f, .0158f),
-                    new Ring(-.039f, .0160f),
-                    new Ring(-.037f, .0145f),
-                    new Ring(-.023f, .0145f),
-                    new Ring(-.021f, .0158f),
-                    new Ring(-.014f, .0158f),
-                    new Ring(-.010f, .0148f),
-                }, 18, alongY: true, capStart: true, capEnd: false);
+                    new Ring(-.043f, .0138f),
+                    new Ring(-.0415f, .0158f),
+                    new Ring(-.0385f, .0160f),
+                    new Ring(-.0365f, .0148f),
+                    new Ring(-.0230f, .0148f),
+                    new Ring(-.0210f, .0162f),
+                    new Ring(-.0140f, .0162f),
+                    new Ring(-.0100f, .0146f),
+                }, 20, alongY: true, capStart: true, capEnd: false, fluteDepth: .0006f, fluteCount: 12);
                 return CombineParts(
-                    (neck, Matrix4x4.identity),
-                    (shank, Matrix4x4.Translate(new Vector3(0, 0, .086f))),
-                    (flangeTop, Matrix4x4.Translate(new Vector3(0, .0050f, .086f))),
-                    (flangeTop, Matrix4x4.Translate(new Vector3(0, -.0050f, .086f))),
+                    (tailCap, Matrix4x4.identity),
+                    (ovalShank, Matrix4x4.identity),
                     (head, Matrix4x4.Translate(new Vector3(0, 0, .133f))),
                     (socket, Matrix4x4.Translate(new Vector3(0, 0, .133f)))
                 );
             });
             AttachMesh(root, "Drop forged chrome assembly", chromeMesh, ChromeSteel);
 
-            // Dark hardened steel gear cover plate, recessed socket mouth interior, & quick-release cap
-            var darkSteelMesh = GetOrBuild("RatchetDarkSteel", () =>
+            // Hardened gunmetal gear face plate, recessed quick-release button collar, twin face screws & hex socket bore
+            var darkSteelMesh = GetOrBuild("RatchetDarkSteelV2", () =>
             {
-                var coverPlate = Lathe(new[]
+                var bottomPlate = Lathe(new[]
                 {
-                    new Ring(-.0114f, .0185f),
-                    new Ring(-.0102f, .0195f),
-                }, 16, alongY: true);
+                    new Ring(-.0115f, .0185f),
+                    new Ring(-.0102f, .0198f),
+                }, 18, alongY: true);
+                var topRecess = Lathe(new[]
+                {
+                    new Ring(.0102f, .0188f),
+                    new Ring(.0114f, .0176f),
+                }, 20, alongY: true);
                 var quickRelease = Lathe(new[]
                 {
-                    new Ring(.0102f, .0105f),
-                    new Ring(.0122f, .0095f),
-                }, 14, alongY: true);
+                    new Ring(.0112f, .0092f),
+                    new Ring(.0138f, .0084f),
+                }, 16, alongY: true);
+                var coverScrew = Lathe(new[]
+                {
+                    new Ring(.0106f, .0028f),
+                    new Ring(.0122f, .0024f),
+                }, 8, alongY: true);
                 var hexRecess = Lathe(new[]
                 {
-                    new Ring(-.0432f, .0098f),
-                    new Ring(-.0422f, .0098f),
+                    new Ring(-.0433f, .0100f),
+                    new Ring(-.0420f, .0100f),
                 }, 6, alongY: true);
                 return CombineParts(
-                    (coverPlate, Matrix4x4.Translate(new Vector3(0, 0, .133f))),
+                    (bottomPlate, Matrix4x4.Translate(new Vector3(0, 0, .133f))),
+                    (topRecess, Matrix4x4.Translate(new Vector3(0, 0, .133f))),
                     (quickRelease, Matrix4x4.Translate(new Vector3(0, 0, .133f))),
+                    (coverScrew, Matrix4x4.Translate(new Vector3(-.0145f, 0, .127f))),
+                    (coverScrew, Matrix4x4.Translate(new Vector3(.0145f, 0, .127f))),
                     (hexRecess, Matrix4x4.Translate(new Vector3(0, 0, .133f)))
                 );
             });
@@ -393,8 +420,28 @@ namespace CarRepair
 
         public static GameObject BuildRatchetLever(Transform pawlParent)
         {
-            var leverMesh = GetOrBuild("RatchetPawlLever", () => BeveledBox(new Vector3(.0115f, .0085f, .028f), .0022f));
-            return AttachMesh(pawlParent, "Reversing lever", leverMesh, SafetyOrange, new Vector3(0, .007f, 0));
+            // Sculpted thumb-wing reversing selector with central pivot boss (not a plain rectangular brick!)
+            var leverMesh = GetOrBuild("RatchetPawlLeverV2", () =>
+            {
+                var pivotBoss = Lathe(new[]
+                {
+                    new Ring(-.0045f, .0068f),
+                    new Ring(.0035f, .0062f),
+                    new Ring(.0048f, .0048f),
+                }, 14, alongY: true);
+                var wing = Lathe(new[]
+                {
+                    new Ring(-.0125f, .0036f, false, 1.35f, .78f),
+                    new Ring(-.0060f, .0048f, false, 1.25f, .82f),
+                    new Ring(.0060f, .0046f, false, 1.15f, .82f),
+                    new Ring(.0135f, .0028f, false, 1.25f, .72f),
+                }, 14);
+                return CombineParts(
+                    (pivotBoss, Matrix4x4.identity),
+                    (wing, Matrix4x4.Translate(new Vector3(0, .0010f, 0)))
+                );
+            });
+            return AttachMesh(pawlParent, "Reversing lever", leverMesh, SafetyOrange, new Vector3(0, -.0045f, 0));
         }
 
         // =========================================================================
@@ -970,6 +1017,72 @@ namespace CarRepair
                 }, 20, alongY: false, capStart: true, capEnd: true, fluteDepth: r * .055f, fluteCount: 16);
             });
 
+        /// <summary>Chamfered flanged 6-point forged lug nut mesh in unit Cylinder scale (-1..+1 Y, radius 0.5).</summary>
+        public static Mesh BuildAcornLugNutMesh() =>
+            GetOrBuild("AcornLugNutUnit", () => Lathe(new[]
+            {
+                new Ring(-1.00f, .62f), // Conical flange base
+                new Ring(-.72f, .62f),
+                new Ring(-.62f, .52f), // Hex flat body
+                new Ring(.62f, .52f),
+                new Ring(.88f, .40f),  // Acorn crown chamfer
+                new Ring(1.00f, .24f),
+            }, 6, alongY: true, capStart: true, capEnd: true));
+
+        /// <summary>Realistic corroded brass Schrader valve core for Car #3 catch tray.</summary>
+        public static GameObject BuildRemovedCoreVisuals(Transform parent, Vector3 localPos)
+        {
+            var root = WorkshopProps.Node(parent, "Removed core in catch tray", localPos);
+            var mesh = GetOrBuild("RemovedSchraderCore", () => Lathe(new[]
+            {
+                new Ring(-.024f, .0022f),
+                new Ring(-.018f, .0054f),
+                new Ring(-.002f, .0062f),
+                new Ring(.008f, .0048f),
+                new Ring(.016f, .0060f),
+                new Ring(.024f, .0024f),
+            }, 12));
+            AttachMesh(root.transform, "Corroded brass core", mesh, MachinedBrass, castShadows: false);
+            var sealMesh = GetOrBuild("RemovedSchraderSeal", () => Lathe(new[]
+            {
+                new Ring(-.004f, .0068f),
+                new Ring(.004f, .0068f),
+            }, 12));
+            AttachMesh(root.transform, "Worn elastomer seal", sealMesh, MechanicRed, castShadows: false);
+            return root;
+        }
+
+        /// <summary>Molded TR413 rubber valve stem + brass barrel + recessed Schrader pin on Car #3 wheel.</summary>
+        public static void BuildValveStemVisuals(Transform stem, out Transform visibleCore)
+        {
+            var rubberMesh = GetOrBuild("TR413RubberStem", () => Lathe(new[]
+            {
+                new Ring(-.022f, .0165f),
+                new Ring(-.010f, .0145f),
+                new Ring(.006f, .0120f),
+                new Ring(.014f, .0108f),
+            }, 16, alongY: true));
+            AttachMesh(stem, "Valve stem rubber", rubberMesh, MatteRubber, Vector3.zero, Quaternion.Euler(0, 0, -90), castShadows: false);
+
+            var barrelMesh = GetOrBuild("TR413BrassBarrel", () => Lathe(new[]
+            {
+                new Ring(.012f, .0096f),
+                new Ring(.024f, .0094f),
+                new Ring(.026f, .0082f),
+            }, 14, alongY: true));
+            AttachMesh(stem, "Threaded valve barrel", barrelMesh, ChromeSteel, Vector3.zero, Quaternion.Euler(0, 0, -90), castShadows: false);
+
+            visibleCore = WorkshopProps.Node(stem, "Fitted valve core", new Vector3(.026f, 0, 0)).transform;
+            var pinMesh = GetOrBuild("FittedSchraderPin", () => Lathe(new[]
+            {
+                new Ring(-.008f, .0068f),
+                new Ring(.003f, .0068f),
+                new Ring(.004f, .0028f),
+                new Ring(.011f, .0026f),
+            }, 12, alongY: true));
+            AttachMesh(visibleCore, "Valve pin", pinMesh, MachinedBrass, Vector3.zero, Quaternion.Euler(0, 0, -90), castShadows: false);
+        }
+
         /// <summary>
         /// Enhances imported fleet vehicle clearcoat, glass, alloy and rubber PBR response on runtime instances
         /// without mutating shared project material assets. Returns cloned materials for clean OnDisable disposal.
@@ -990,32 +1103,32 @@ namespace CarRepair
                     string n = src[i].name.ToLowerInvariant();
                     Color col = clone.HasProperty("_BaseColor") ? clone.GetColor("_BaseColor") : clone.color;
                     float lum = col.r * .299f + col.g * .587f + col.b * .114f;
-                    float sat = Mathf.Max(col.r, Mathf.Max(col.g, col.b)) - Mathf.Min(col.r, Mathf.Min(col.g, col.b));
                     if (n.Contains("glass") || n.Contains("window") || n.Contains("windscreen"))
                     {
-                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .15f);
-                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .94f);
+                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .14f);
+                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .92f);
                     }
                     else if (n.Contains("tyre") || n.Contains("tire") || n.Contains("rubber") || n.Contains("bumper") || lum < .16f)
                     {
                         if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .04f);
                         if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .18f);
                     }
-                    else if (n.Contains("chrome") || n.Contains("alloy") || n.Contains("rim") || n.Contains("metal") || (lum > .58f && sat < .12f))
+                    else if (n.Contains("chrome") || n.Contains("alloy") || n.Contains("rim") || n.Contains("steel") || n.Contains("metal"))
                     {
-                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .82f);
-                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .76f);
+                        // Satin metallic so silver wheel rims & chrome trim stay bright inside the garage.
+                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .44f);
+                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .74f);
                     }
                     else if (n.Contains("lamp") || n.Contains("lens") || n.Contains("light") || n.Contains("tail"))
                     {
                         if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .12f);
-                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .90f);
+                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .88f);
                     }
                     else
                     {
-                        // Automotive clearcoat body paint
-                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .24f);
-                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .78f);
+                        // Automotive clearcoat body paint (preserve white/cream van paint brightness!)
+                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .18f);
+                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .76f);
                     }
                     upgraded[i] = clone;
                     created.Add(clone);
