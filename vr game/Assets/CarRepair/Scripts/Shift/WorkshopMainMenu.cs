@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
 using UnityEngine.SceneManagement;
+using UnityEngine.Video;
 using UnityEngine.XR;
 using XRController=UnityEngine.InputSystem.XR.XRController;
 
@@ -20,6 +21,9 @@ namespace CarRepair
         TextMeshPro garageLabel, titleLabel, startLabel, helpLabel, englishLabel, chineseLabel;
         GameObject englishMark, chineseMark;
         LineRenderer[] pointers;
+        VideoPlayer openingVideo;
+        RenderTexture openingFeed;
+        Material openingMaterial;
         readonly bool[] armed=new bool[2], startArmed=new bool[2];
         bool aligned, loading, ready;
         float anchorEyeHeight;
@@ -63,6 +67,7 @@ namespace CarRepair
             helpLabel=Caption(-1.083f,-.267f,.034f,Paper,.69f);
             WorkshopLocale.Changed+=RefreshText;
             RefreshText();
+            AttachOpeningFilm();
             pointers=new[]{WorkshopMenuStyle.NewRay(null,Paper),WorkshopMenuStyle.NewRay(null,Amber)};
             WorkshopMenuStyle.MarkLayer(panel);
             panel.gameObject.SetActive(false);
@@ -72,6 +77,35 @@ namespace CarRepair
 
         GameObject LanguageMark(float x) => Box("Current language",new Vector3(x,-.179f,-.024f),
             new Vector3(.014f,.014f,.003f),Down);
+
+        void AttachOpeningFilm()
+        {
+            var clip=Resources.Load<VideoClip>("Video/OpeningCG");
+            if(!clip) return;
+            Box("Opening film rim",new Vector3(.42f,.025f,.040f),new Vector3(1.045f,.608f,.024f),Rim);
+            Box("Opening film frame",new Vector3(.42f,.025f,.026f),new Vector3(1.020f,.583f,.020f),Charcoal);
+            var screen=GameObject.CreatePrimitive(PrimitiveType.Quad);
+            screen.name="Opening film";
+            screen.transform.SetParent(panel,false);
+            screen.transform.localPosition=new Vector3(.42f,.025f,.014f);
+            screen.transform.localScale=new Vector3(1.0f,.5625f,1f);
+            Destroy(screen.GetComponent<Collider>());
+            openingFeed=new RenderTexture(1280,720,0){name="Opening CG feed"};
+            openingFeed.Create();
+            openingMaterial=new Material(Resources.Load<Material>("WorkshopDisplayInk")){mainTexture=openingFeed};
+            screen.GetComponent<Renderer>().sharedMaterial=openingMaterial;
+            openingVideo=gameObject.AddComponent<VideoPlayer>();
+            openingVideo.playOnAwake=true;
+            openingVideo.source=VideoSource.VideoClip;
+            openingVideo.clip=clip;
+            openingVideo.renderMode=VideoRenderMode.RenderTexture;
+            openingVideo.targetTexture=openingFeed;
+            openingVideo.audioOutputMode=VideoAudioOutputMode.None;
+            openingVideo.timeUpdateMode=VideoTimeUpdateMode.UnscaledGameTime;
+            openingVideo.isLooping=true;
+            openingVideo.skipOnDrop=true;
+            openingVideo.Play();
+        }
 
         GameObject Box(string name,Vector3 at,Vector3 size,Color color,bool interactive=false)
         {
@@ -168,6 +202,9 @@ namespace CarRepair
         {
             WorkshopLocale.Changed-=RefreshText;
             SceneManager.sceneLoaded-=PreviewLoaded;
+            if(openingVideo) openingVideo.Stop();
+            if(openingFeed) { openingFeed.Release(); Destroy(openingFeed); }
+            if(openingMaterial) Destroy(openingMaterial);
         }
 
         void PlacePanel(Vector3 eye,Quaternion rotation)
