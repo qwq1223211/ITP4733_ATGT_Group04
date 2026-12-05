@@ -33,6 +33,7 @@ namespace CarRepair
         [Header("Shelf")]
         [SerializeField] ShopShelf shelf;
 
+        const bool DebugAreas = false;
         const float StatusSeconds = 2.5f;
         const float HeldRepeat = .5f;
 
@@ -51,6 +52,52 @@ namespace CarRepair
         readonly List<XRBaseInteractor> hovering = new List<XRBaseInteractor>();
 
         public ShopTool Current => ShopToolCatalog.Tools.Count == 0 ? null : ShopToolCatalog.Tools[index];
+
+        void Start()
+        {
+            StartCoroutine(RefreshHitAreas());
+        }
+
+        /// <summary>
+        /// XRI gathers an interactable's colliders in its own Awake/OnEnable. The hit areas are
+        /// built at edit time by the shop builder, so re-enable them once the scene is running
+        /// to make sure the controller ray can resolve them.
+        /// </summary>
+        System.Collections.IEnumerator RefreshHitAreas()
+        {
+            yield return null;
+            foreach (var area in GetComponentsInChildren<XRSimpleInteractable>(true))
+            {
+                if (area == null) continue;
+                area.interactionLayers = 1;
+                area.gameObject.layer = 0;
+                SeedColliders(area);
+                if (DebugAreas)
+                    Debug.Log("[Shop] " + area.name + " colliders=" + area.colliders.Count);
+            }
+        }
+
+        /// <summary>
+        /// XRI gathers an interactable's colliders in its own OnEnable. The hit areas are built
+        /// at edit time by the shop builder and that gather does not always run for them, which
+        /// leaves the controller ray without a target. Seed the list explicitly.
+        /// </summary>
+        static void SeedColliders(XRSimpleInteractable area)
+        {
+            if (area == null) return;
+            if (area.colliders.Count > 0) return;
+            var field = typeof(XRBaseInteractable).GetField("m_Colliders",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (field == null) return;
+            var list = field.GetValue(area) as System.Collections.Generic.List<Collider>;
+            if (list == null)
+            {
+                list = new System.Collections.Generic.List<Collider>();
+                field.SetValue(area, list);
+            }
+            foreach (var c in area.GetComponentsInChildren<Collider>(true))
+                if (!list.Contains(c)) list.Add(c);
+        }
 
         void OnEnable()
         {

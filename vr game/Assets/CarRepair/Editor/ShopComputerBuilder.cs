@@ -45,7 +45,9 @@ public static class ShopComputerBuilder
         var legacyScreen = FindDeep(desk.transform, "Screen");
         if (legacyScreen == null) throw new System.InvalidOperationException("The service desk has no Screen mesh.");
 
-        // The desk model's own screen is replaced by the shop interface.
+        // The desk model's own screen is replaced by the shop interface. Disable the renderer
+        // as well as the object so its mesh can never Z-fight with the new screen.
+        foreach (var renderer in legacyScreen.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
         legacyScreen.gameObject.SetActive(false);
 
         // The printed work-order card that ships with the desk sits directly in front of the
@@ -60,9 +62,11 @@ public static class ShopComputerBuilder
         panel.transform.localPosition = Vector3.zero;
 
         // ---- screen surface -------------------------------------------------------------------
-        Surface(panel.transform, "Screen surface", Vector3.zero, new Vector3(.676f, .394f, .006f), ScreenInk);
-        Surface(panel.transform, "Screen top rule", new Vector3(0, .178f, -.004f), new Vector3(.676f, .006f, .002f), Amber);
-        Surface(panel.transform, "Screen bottom rule", new Vector3(0, -.178f, -.004f), new Vector3(.676f, .006f, .002f), BezelInk);
+        // Layer the screen along its depth axis with clear gaps. Anything closer than a few
+        // millimetres Z-fights in VR, which reads as a flickering screen.
+        Surface(panel.transform, "Screen surface", new Vector3(0f, 0f, 0f), new Vector3(.676f, .394f, .004f), ScreenInk);
+        Surface(panel.transform, "Screen top rule", new Vector3(0, .178f, -.008f), new Vector3(.676f, .006f, .002f), Amber);
+        Surface(panel.transform, "Screen bottom rule", new Vector3(0, -.178f, -.008f), new Vector3(.676f, .006f, .002f), BezelInk);
 
         // Cells are in metres on the screen plane: (left, bottom, width, height).
         var heading = Label(panel.transform, "Heading", Heading, .026f, Paper, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
@@ -74,7 +78,7 @@ public static class ShopComputerBuilder
         var status = Label(panel.transform, "Status", Status, .015f, Paper, TextAlignmentOptions.TopLeft, FontStyles.Normal, false);
 
         // Action reads as a key: paint its backing, then draw the label on top of it.
-        var actionKey = Surface(panel.transform, "Buy key", new Vector3(Action.x + Action.z * .5f, Action.y + Action.w * .5f, -.002f),
+        var actionKey = Surface(panel.transform, "Buy key", new Vector3(Action.x + Action.z * .5f, Action.y + Action.w * .5f, -.028f),
             new Vector3(Action.z, Action.w, .002f), Amber);
         actionKey.transform.SetSiblingIndex(action.transform.GetSiblingIndex());
         action.transform.localPosition += Vector3.back * .004f;
@@ -261,7 +265,7 @@ public static class ShopComputerBuilder
 
         holder.transform.localPosition = new Vector3(
             leftAligned ? cell.x : cell.x + cell.z * .5f,
-            cell.y + cell.w * .5f, -.004f);
+            cell.y + cell.w * .5f, -.042f);
         holder.transform.localRotation = Quaternion.identity;
 
         // Measured from TMP: a glyph at fontSize N is about 0.145 * N TMP units tall.
@@ -291,7 +295,8 @@ public static class ShopComputerBuilder
 
     static TextMeshPro Key(Transform parent, string name, Vector4 cell, string caption, Color32 ink, TextAlignmentOptions alignment)
     {
-        Surface(parent, name + " face", new Vector3(cell.x + cell.z * .5f, cell.y + cell.w * .5f, -.002f),
+        // Keys sit a clear 10 mm in front of the screen plate to avoid Z-fighting.
+        Surface(parent, name + " face", new Vector3(cell.x + cell.z * .5f, cell.y + cell.w * .5f, -.028f),
             new Vector3(cell.z, cell.w, .002f), KeyFace);
         var label = Label(parent, name + " label", cell, .022f, ink, alignment, FontStyles.Bold, true);
         label.text = caption;
