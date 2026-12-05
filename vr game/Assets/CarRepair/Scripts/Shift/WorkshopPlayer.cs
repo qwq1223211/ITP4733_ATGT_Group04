@@ -238,7 +238,7 @@ namespace CarRepair
                 if(WorkshopMenuStyle.Pick(mouseRay,out var button,out _))
                 {
                     button.PointAt(Mouse.current.leftButton.isPressed);
-                    if(Mouse.current.leftButton.wasPressedThisFrame) { button.Pressed?.Invoke(); return; }
+                    if(Mouse.current.leftButton.wasPressedThisFrame) { WorkshopAtmosphere.PlayUiClick(); button.Pressed?.Invoke(); return; }
                 }
             }
             if (left.PanelPressed || right.PanelPressed)

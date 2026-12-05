@@ -55,6 +55,8 @@ namespace CarRepair
             {"Spectator on","开启观战"},
             {"Haptics on","开启振动"},
             {"Haptics off","关闭振动"},
+            {"Shop sound on","车间音效：开"},
+            {"Shop sound off","车间音效：关"},
             {"Recall tools","收回工具"},
             {"Ratchet recalled.","棘轮扳手已收回。"},
             {"Unheld tools returned to the belt.","未拿在手中的工具已收回腰带。"},
@@ -191,6 +193,8 @@ namespace CarRepair
             if(Chinese.TryGetValue(text,out var translated)) return translated;
             if(text.StartsWith("Belt height  ",System.StringComparison.Ordinal))
                 return "腰带高度  "+text.Substring(13);
+            if(text.StartsWith("GARAGE   /   $",System.StringComparison.Ordinal))
+                return "维修车间   /   $"+text.Substring(14);
             if(text.IndexOf("    Errors ",System.StringComparison.Ordinal)>=0)
             {
                 var lines=text.Split('\n');
@@ -200,6 +204,9 @@ namespace CarRepair
                         lines[i]=lines[i].Replace("Time ","用时 ").Replace("    Errors ","    失误 ")
                             .Replace("In-place repair","原位维修").Replace("First fit: yes","首次装配成功")
                             .Replace("First fit: no","首次装配未成功");
+                    else if(lines[i].StartsWith("Invoice +$",System.StringComparison.Ordinal))
+                        lines[i]=lines[i].Replace("Invoice +$","工单结算 +$").Replace("    Balance $","    累计余额 $")
+                            .Replace("    Rating ","    质量评级 ");
                     else lines[i]=DisplayReceiptEvidence(lines[i]);
                 }
                 return string.Join("\n",lines);

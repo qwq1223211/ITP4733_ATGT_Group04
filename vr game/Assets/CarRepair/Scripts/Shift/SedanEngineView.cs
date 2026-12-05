@@ -122,6 +122,8 @@ namespace CarRepair
             Block(LampRetainer,"Retainer boss",new Vector3(0,-.028f,0),new Vector3(.041f,.038f,.045f),Dark);
             var screw=Cylinder(LampRetainer,"Captive hex screw",new Vector3(0,-.006f,0),new Vector3(.019f,.006f,.019f),Steel);
             screw.GetComponent<Collider>().enabled=false;
+            var washer=Cylinder(LampRetainer,"Retainer washer",new Vector3(0,-.011f,0),new Vector3(.025f,.002f,.025f),Steel);
+            washer.GetComponent<Collider>().enabled=false;
             lampClamp=Block(LampRetainer,"Swing clamp",new Vector3(.020f,-.013f,0),new Vector3(.064f,.008f,.017f),Amber);
             UsedLamp=BulbCarrier(LampSeat,"Old bulb carrier",new Color32(104,81,66,255),new Color32(85,74,63,255));
             lampStock=Node(shop.Cart,"Left headlamp parts tray",new Vector3(.379f,surface+.138f,-.460f)).transform;
@@ -174,6 +176,16 @@ namespace CarRepair
                 beams[i].range=5;beams[i].intensity=4;beams[i].spotAngle=54;beams[i].color=new Color(1,.945f,.82f);
                 beams[i].enabled=false;
             }
+            var workLamp=Node(Frame,"Hood work lamp",Vector3.zero).transform;
+            var lampPos=car.Point(new Vector3(-.04f,1.36f,1.62f));
+            workLamp.SetPositionAndRotation(lampPos,Quaternion.LookRotation(car.Point(new Vector3(-.08f,.72f,1.66f))-lampPos));
+            var bayLight=workLamp.gameObject.AddComponent<Light>();
+            bayLight.type=LightType.Spot;
+            bayLight.color=new Color(1f,.90f,.72f);
+            bayLight.range=2.6f;
+            bayLight.spotAngle=84f;
+            bayLight.intensity=2.3f;
+            bayLight.shadows=LightShadows.None;
             MovePlug(car.Point(socketPoint+looseOffset),false,false);
             SetAvailable(false);
         }
@@ -181,9 +193,16 @@ namespace CarRepair
         static Transform BulbCarrier(Transform parent,string name,Color collar,Color envelope)
         {
             var carrier=Node(parent,name,Vector3.zero).transform;
-            Block(carrier,"Keyed collar",Vector3.zero,new Vector3(.051f,.016f,.034f),collar);
-            Block(carrier,"Finger tab",new Vector3(.011f,.013f,0),new Vector3(.022f,.016f,.027f),collar);
-            Block(carrier,"Bulb envelope",new Vector3(0,-.018f,0),new Vector3(.016f,.022f,.016f),envelope);
+            Block(carrier,"Keyed collar",Vector3.zero,new Vector3(.051f,.014f,.034f),collar);
+            Block(carrier,"Finger tab",new Vector3(.011f,.012f,0),new Vector3(.020f,.014f,.026f),collar);
+            var bulb=Cylinder(carrier,"Bulb envelope",new Vector3(0,-.019f,0),new Vector3(.017f,.013f,.017f),envelope);
+            bulb.GetComponent<Collider>().enabled=false;
+            var ring=Cylinder(carrier,"Flange collar",new Vector3(0,-.008f,0),new Vector3(.032f,.003f,.032f),Steel);
+            ring.GetComponent<Collider>().enabled=false;
+            var cap=Cylinder(carrier,"Bulb tip",new Vector3(0,-.032f,0),new Vector3(.012f,.003f,.012f),Steel);
+            cap.GetComponent<Collider>().enabled=false;
+            foreach(var r in carrier.GetComponentsInChildren<Renderer>())
+                r.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
             return carrier;
         }
 

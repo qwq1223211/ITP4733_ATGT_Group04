@@ -303,6 +303,7 @@ namespace CarRepair
                 Key(shift.Tips?"Skip tips":"Enable tips",shift.ToggleTips);
                 if(shift.Inspection.ExtraDisplay) Key(shift.Inspection.Spectating?"Spectator off":"Spectator on",()=>{shift.Inspection.ToggleSpectator();Refresh();});
                 Key(player.Haptics?"Haptics on":"Haptics off",()=>{player.Haptics=!player.Haptics;Refresh();});
+                Key(WorkshopAtmosphere.SoundEnabled?"Shop sound on":"Shop sound off",()=>{WorkshopAtmosphere.SoundEnabled=!WorkshopAtmosphere.SoundEnabled;Refresh();});
                 Key("Recall tools",()=>{player.RecallTools();shift.Inform(shift.ActiveJob is FirstSedanJob ? "Ratchet recalled." : "Unheld tools returned to the belt.");});
                 Key("Back",shift.Back);
             }
@@ -358,11 +359,13 @@ namespace CarRepair
             }
             else if(page==WorkshopShift.Page.Tickets)
             {
-                Panel("GARAGE","Vehicles","Choose a vehicle to repair.");
+                Panel(run.Balance>0?$"GARAGE   /   ${run.Balance}":"GARAGE","Vehicles","Choose a vehicle to repair.");
                 for(int i=0;i<4;i++)
                 {
                     int vehicle=i;
-                    if(!shift.ActiveJob && run.CanBegin(i)) Key(WorkshopShift.Vehicles[i],()=>shift.BeginJob(vehicle));
+                    if(!shift.ActiveJob && run.CanBegin(i))
+                        Key(WorkshopShift.Vehicles[i],()=>shift.BeginJob(vehicle),
+                            WorkshopMenuText.Display(WorkshopShift.Vehicles[i])+$"  (${ShiftRun.BasePayouts[i]})");
                 }
                 Key("Back",shift.Back);
             }

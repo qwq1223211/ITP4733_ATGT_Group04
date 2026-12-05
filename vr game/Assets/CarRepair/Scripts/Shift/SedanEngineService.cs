@@ -338,10 +338,10 @@ namespace CarRepair
             seatedContact.RequestLocalSeat(bay.SeatedTool,loosen);
             var up=bay.Car.Frame.up;
             bool aligned=seatedContact.IsLocallySeated(bay.SeatedTool) &&
-                Vector3.Dot(tip.up,up)>.77f;
+                Vector3.Dot(tip.up,up)>.62f;
             if(!aligned) wristStroke.Reset();
             var axis=bay.Car.Frame.InverseTransformDirection(tip.right);
-            if(axis.x*axis.x+axis.z*axis.z<.2f) { aligned=false; wristStroke.Reset(); }
+            if(axis.x*axis.x+axis.z*axis.z<.12f) { aligned=false; wristStroke.Reset(); }
             bay.SeatedTool.GetComponent<LineRenderer>().sharedMaterial=
                 WorkshopProps.Finish(part!=Part.Nut && !aligned ? SedanEngineView.Amber : SedanEngineView.Green);
             if(aligned && !seatedPulse) { seatedPulse=true; h.Input.Pulse(.20f,.035f); }
@@ -613,7 +613,7 @@ namespace CarRepair
                 var palmAttach=hand.Input.GetAttachTransform(tool);
                 var attachRotation=Quaternion.Inverse(tool.transform.rotation)*attach.rotation;
                 var aimRotation=palmAttach.rotation*Quaternion.Inverse(attachRotation);
-                if(Vector3.Dot(aimRotation*Vector3.up,bay.Car.Frame.up)>.77f)
+                if(Vector3.Dot(aimRotation*Vector3.up,bay.Car.Frame.up)>.62f)
                 {
                     Vector3 tip=palmAttach.position+aimRotation*tool.transform.InverseTransformVector(socket.position-attach.position);
                     Vector3 restOffset=bay.Car.Frame.up*.008f;

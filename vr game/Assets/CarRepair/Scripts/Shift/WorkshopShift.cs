@@ -83,6 +83,7 @@ namespace CarRepair
             Inspection = gameObject.AddComponent<WorkshopInspection>();
             board = gameObject.AddComponent<WorkshopBoard>();
             board.Initialize(this);
+            gameObject.AddComponent<WorkshopAtmosphere>();
             motionHint=gameObject.AddComponent<WorkshopMotionHint>();
             gameObject.AddComponent<WorkshopVisualGuide>().Initialize(this);
             BeginJob(0, true);
@@ -491,7 +492,10 @@ namespace CarRepair
             string outcome=ActiveJob is FirstSedanJob ? FirstSedanJob.RepairSummary :
                 string.IsNullOrEmpty(Evidence) ? "Installed check passed." : Evidence;
             int errors=(vehicleAudio ? vehicleAudio.ErrorCount : 0)-initialErrors;
-            Receipts[LastJob]=outcome+"\n"+RepairTask.FormatResult(repairSeconds,errors,installAttempts);
+            int payout=run.RecordPayout(LastJob,errors);
+            Receipts[LastJob]=outcome+"\n"+RepairTask.FormatResult(repairSeconds,errors,installAttempts)+
+                $"\nInvoice +${payout}    Balance ${run.Balance}    Rating {run.LastStars}/3";
+            WorkshopAtmosphere.CelebrateHandover(Player.Head.position+Player.Head.forward*.75f);
             ClearJob();
             Land(ServiceStation.Desk);
         }

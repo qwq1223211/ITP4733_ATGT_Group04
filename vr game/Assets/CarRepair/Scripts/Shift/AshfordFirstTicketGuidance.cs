@@ -8,7 +8,7 @@ namespace CarRepair
 {
     internal sealed class AshfordFirstTicketGuidance : MonoBehaviour
     {
-        const float HintDelay=12f, TagWidth=.37f, TagHeight=.089f;
+        const float HintDelay=4f, TagWidth=.37f, TagHeight=.089f;
         static readonly Color RedInk=new Color32(142,49,37,255);
         static readonly string[] CardEnglish={"Left headlamp","Air filter","Cooling circuit","Wiper blade","Body wash"};
         static readonly string[] CardChinese={"左前灯","空气滤芯","冷却系统","雨刷片","车身清洗"};
@@ -38,6 +38,8 @@ namespace CarRepair
         readonly GameObject[] warnings=new GameObject[4];
         readonly Door[] doors=new Door[4];
         readonly TextMeshPro[] cardLines=new TextMeshPro[5];
+        readonly float[] checkPop=new float[5];
+        readonly Vector3[] checkBaseScale=new Vector3[5];
         Transform card, serviceTag, beacon, hidden, lastTarget, feedbackTarget;
         TextMeshPro header, ticketTitle, ticketFoot, tagText;
         LineRenderer pin;
@@ -456,8 +458,13 @@ namespace CarRepair
                         wiper.Complete?0f:Recall(Topic.Wiper)),
                     wiper.Complete);
             if(tips && !job.Wash.Clean)
+            {
+                float washScore=Local(job.Wash.Hook);
+                if(job.Engine.Complete && job.Wiper.Complete)
+                    washScore=Mathf.Max(washScore,requested?1.5f:.6f);
                 Offer(Topic.Wash,job.Wash.Hook,WorkshopLocale.Tr("Grip the gun. Hold trigger to spray.","拿起水枪，按住扳机喷水。"),
-                    Local(job.Wash.Hook));
+                    washScore);
+            }
             if(requested && best.Score<1f)
             {
                 if(best.Topic==Topic.None)
@@ -585,6 +592,12 @@ namespace CarRepair
             Mark(2,job.Engine.RadiatorRefitted && job.Engine.ShieldTight);
             Mark(3,job.Wiper.Complete);
             Mark(4,job.Wash.Clean);
+            for(int i=0;i<checkPop.Length;i++)
+            {
+                if(checkPop[i]<=0f || !checks[i]) continue;
+                checkPop[i]=Mathf.MoveTowards(checkPop[i],0f,Time.unscaledDeltaTime*3.8f);
+                checks[i].transform.localScale=checkBaseScale[i]*(1f+.32f*Mathf.Sin(checkPop[i]*Mathf.PI));
+            }
             RefreshFooter();
             warnings[0].SetActive(!job.Engine.LampTested);
             warnings[1].SetActive(!job.Engine.FilterFitted);
@@ -601,8 +614,26 @@ namespace CarRepair
         {
             if(complete==checks[index].enabled) return;
             checks[index].enabled=complete;
+            if(complete)
+            {
+                if(checkBaseScale[index]==Vector3.zero) checkBaseScale[index]=checks[index].transform.localScale;
+                checkPop[index]=1f;
+                var fxTarget=index switch
+                {
+                    0 => job.Car.Part("LampFrontLReceiver"),
+                    1 => job.Engine.Point("Airbox seat"),
+                    2 => job.Car.Part("Radiator"),
+                    3 => job.Car.Part("Wiper16Arm"),
+                    _ => null
+                };
+                Vector3 fxPos=fxTarget ? fxTarget.position+Vector3.up*.06f : job.Car.Frame.position+Vector3.up*1.1f;
+                WorkshopAtmosphere.CelebrateStep(fxPos);
+                if(hands!=null)
+                    foreach(var hand in hands)
+                        if(hand && shop.Player.HandOperational(hand.transform)) hand.Pulse(.16f,.05f);
+            }
             var audio=job.Car.GetComponent<PartAudio>();
-            if(complete && audio && audio.complete) cardSound.PlayOneShot(audio.complete,.55f);
+            if(complete && audio && audio.complete) cardSound.PlayOneShot(audio.complete,.40f);
         }
 
         void UpdateHand(int index,bool working)

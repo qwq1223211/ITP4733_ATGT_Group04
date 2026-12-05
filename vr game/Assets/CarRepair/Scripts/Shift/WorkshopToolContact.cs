@@ -68,7 +68,7 @@ namespace CarRepair
         Quaternion localBasis;
         static readonly float[] SeatHeights={.008f,.016f,.024f,.032f};
         static readonly float[] SeatYaws={0f,15f,-15f,30f,-30f,45f,-45f,60f,-60f};
-        internal const float LocalCapture=.067f;
+        internal const float LocalCapture=.082f;
 
         internal bool IsLocallySeated(Transform head) => localHead && localHead==head &&
             localRequest==head && Time.frameCount-localFrame<=1;

@@ -280,7 +280,7 @@ namespace CarRepair
             var aim=view.ScreenPointToRay(Mouse.current.position.ReadValue());
             if(!WorkshopMenuStyle.Pick(aim,out var button,out _)) return;
             button.PointAt(Mouse.current.leftButton.isPressed);
-            if(Mouse.current.leftButton.wasPressedThisFrame) button.Pressed?.Invoke();
+            if(Mouse.current.leftButton.wasPressedThisFrame) { WorkshopAtmosphere.PlayUiClick(); button.Pressed?.Invoke(); }
         }
 
         void Point(int index,XRController controller)

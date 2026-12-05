@@ -59,7 +59,7 @@ namespace CarRepair
         };
         enum Latch { Primary, Safety, Unlatched }
         // With the approved hinge and slide, 1.15 degrees raises the front lift point by 22.45 mm.
-        const float PopAngle=1.15f, CabinPull=.030f, CatchPull=.025f, ClosePull=.095f, FullOpen=62f;
+        const float PopAngle=1.15f, CabinPull=.020f, CatchPull=.016f, ClosePull=.095f, FullOpen=62f;
         MechanicalGrip cabinGrip, catchGrip, lip;
         Transform cabinLever;
         Latch latch;
@@ -314,7 +314,7 @@ namespace CarRepair
                 else
                 {
                     hoodAngle=Mathf.Clamp(angleAtGrip+Vector3.Dot(travel,Car.Frame.up)*220f,PopAngle,FullOpen);
-                    assisted=hoodAngle>=32f;
+                    assisted=hoodAngle>=18f;
                 }
             }
             else
