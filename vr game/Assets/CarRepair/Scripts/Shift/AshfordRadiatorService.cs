@@ -67,10 +67,10 @@ namespace CarRepair
         internal bool Guiding => phase==Phase.Lift || phase==Phase.SlideOut || phase==Phase.SlideBack || phase==Phase.Lower;
         internal bool NeedsTool => (phase==Phase.Disconnect || phase==Phase.Reconnect) && fittings[fitting].wrench;
         internal int FittingCount => fittings.Length;
-        internal Transform Action => Started && !Guiding && !Complete ? marker : null;
+        internal Transform Action => Started && !Guiding && !Complete ? marker : (Transform)null;
         internal Transform Target => Guiding ? grab.transform : Action;
         internal Vector3? ReleasedUpperStayForGuide => phase==Phase.Disconnect && fitting==RightUpperStay
-            ? Contact(LeftUpperStay) : null;
+            ? Contact(LeftUpperStay) : (Vector3?)null;
         internal WorkshopGrab Grip => grab;
         internal Vector3 Displacement => shift;
         internal string Step => phase.ToString();

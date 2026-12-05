@@ -52,7 +52,7 @@ namespace CarRepair
                 GetComponent<Renderer>().sharedMaterial=painted=material;
             }
             legend.color=primary ? ((Color)WorkshopMenuStyle.InkDark).linear :
-                secondary && !hovered && !down ? WorkshopMenuStyle.Muted : WorkshopMenuStyle.Paper;
+                secondary && !hovered && !down ? (Color)WorkshopMenuStyle.Muted : (Color)WorkshopMenuStyle.Paper;
             if(selectionMark) selectionMark.SetActive(selected);
         }
 
