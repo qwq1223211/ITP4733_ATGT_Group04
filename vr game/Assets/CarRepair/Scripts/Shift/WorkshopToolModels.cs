@@ -939,12 +939,16 @@ namespace CarRepair
                 new Vector3(0f, .826f, 1.915f) - hoodPivot, slope, castShadows: false);
 
             // High-visibility under-hood service caution decal placard (visible only when hood is open!)
-            var placardMesh = GetOrBuild("HoodCautionPlacard", () => BeveledBox(new Vector3(.24f, .004f, .072f), .001f));
-            var placard = AttachMesh(bonnetLip, "Under-hood caution decal", placardMesh, CautionYellow,
-                new Vector3(.28f, .834f, 1.845f) - hoodPivot, slope, castShadows: false);
-            var text = WorkshopProps.Label(placard.transform, "CAUTION · HOT COOLANT", new Vector3(0f, -.003f, 0f), .015f);
+            var placardBorder = GetOrBuild("HoodCautionBorder", () => BeveledBox(new Vector3(.292f, .004f, .092f), .001f));
+            var borderGo = AttachMesh(bonnetLip, "Under-hood caution frame", placardBorder, MatteRubber,
+                new Vector3(.27f, .835f, 1.835f) - hoodPivot, slope, castShadows: false);
+            var placardMesh = GetOrBuild("HoodCautionPlacard", () => BeveledBox(new Vector3(.276f, .004f, .078f), .001f));
+            var placard = AttachMesh(borderGo.transform, "Under-hood caution decal", placardMesh, CautionYellow,
+                new Vector3(0f, -.0018f, 0f), castShadows: false);
+            var text = WorkshopProps.Label(placard.transform, "[!] HOT COOLANT\n注意高温冷却液", new Vector3(0f, -.0032f, 0f), .022f);
             text.transform.localRotation = Quaternion.Euler(-90f, 180f, 0f);
-            text.color = new Color32(28, 30, 32, 255);
+            text.fontStyle = TMPro.FontStyles.Bold;
+            text.color = new Color32(18, 20, 22, 255);
             WorkshopLocale.Apply(text);
         }
 

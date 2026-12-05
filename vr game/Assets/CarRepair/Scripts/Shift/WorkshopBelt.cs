@@ -117,10 +117,10 @@ namespace CarRepair
             pawl.colliders.Clear();
             pawl.colliders.Add(pawlCol);
             setting = WorkshopProps.Label(t,"TIGHTEN",new Vector3(0,.010f,.072f),.0064f);
-            WorkshopLocale.Apply(setting);
             setting.transform.localRotation = Quaternion.Euler(90,0,0);
-            SetDirection(false);
             item.SetActive(true);
+            WorkshopLocale.Apply(setting);
+            SetDirection(false);
             // WorkshopGrab.Awake resets grab defaults on first activation; restore fixed tool settings.
             ratchet.useDynamicAttach = false;
             ratchet.attachEaseInTime = 0f;
@@ -332,7 +332,7 @@ namespace CarRepair
 
         static void FollowSlot(WorkshopGrab tool,Transform slot)
         {
-            if (tool.Held || tool.Dropped || tool.Pulling || tool.transform.parent != slot) return;
+            if (!tool || !slot || tool.Held || tool.Dropped || tool.Pulling || tool.transform.parent != slot) return;
             var pose = tool.GetTargetPose();
             var rotation = slot.rotation * HolsteredRotation;
             // XRGrabInteractable applies a dirty world target on the next physics or dynamic tick.
@@ -373,6 +373,7 @@ namespace CarRepair
 
         internal void Follow(Transform head,float floor,Quaternion torsoYaw)
         {
+            if (!head || !RatchetSlot || !LampSlot) return;
             float baseHeight = Mathf.Clamp(head.position.y - floor - .55f,.48f,1.2f);
             float height = Mathf.Min(baseHeight + Mathf.Clamp(player.BeltHeight,-.14f,.28f), Mathf.Max(.48f, head.position.y - floor - .36f));
             transform.SetPositionAndRotation(player.WaistPosition(floor+height),torsoYaw);
@@ -389,12 +390,12 @@ namespace CarRepair
             SyncToolColliders(ratchet, ratchetColliders);
             SyncToolColliders(lamp, lampColliders);
             // On Car #1, hide empty hip holsters while washing/working bare-handed so they never get in the way.
-            bool showRatchetPocket = !firstSedan || ratchet.Held || (pocketed && ratchet.transform.parent == RatchetSlot);
-            bool showLampPocket = !firstSedan || (pocketed && ratchet.transform.parent == LampSlot);
+            bool showRatchetPocket = !firstSedan || (ratchet && ratchet.Held) || (pocketed && ratchet && ratchet.transform.parent == RatchetSlot);
+            bool showLampPocket = !firstSedan || (pocketed && ratchet && ratchet.transform.parent == LampSlot);
             SetVisualsActive(ratchetSlotVisuals, showRatchetPocket);
             SetVisualsActive(lampSlotVisuals, showLampPocket);
-            beam.enabled = lamp.Held && player.HandOperational(lamp.firstInteractorSelecting.transform);
-            bool show = !ratchet.Held && Time.unscaledTime < cueEnd;
+            if (beam) beam.enabled = lamp && lamp.Held && player.HandOperational(lamp.firstInteractorSelecting.transform);
+            bool show = ratchet && !ratchet.Held && Time.unscaledTime < cueEnd;
             if (pocketCue.gameObject.activeSelf != show) pocketCue.gameObject.SetActive(show);
             if (show)
             {
