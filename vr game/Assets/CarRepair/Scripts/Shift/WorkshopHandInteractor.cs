@@ -236,6 +236,9 @@ namespace CarRepair
             }
             bool tracked = connected != null && connected.added && connected.isTracked.isPressed &&
                 (connected.trackingState.ReadValue() & 3) == 3;
+            // A desktop session drives the hands itself; the simulated controller's tracking
+            // flag is cleared by the XR pipeline, so the hand is treated as present instead.
+            if (WorkshopDesktopInput.DrivesHands) tracked = connected != null && connected.added;
             if (tracked != Tracked)
             {
                 Tracked = tracked;

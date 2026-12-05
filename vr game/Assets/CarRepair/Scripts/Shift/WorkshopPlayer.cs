@@ -41,6 +41,9 @@ namespace CarRepair
         ButtonControl presence;
         readonly List<UnityEngine.XR.XRDisplaySubsystem> displays = new List<UnityEngine.XR.XRDisplaySubsystem>();
         bool displayFocused = true;
+        WorkshopDesktopRig desktop;
+        WorkshopDesktopInput desktopInput;
+        bool desktopHandsArmed;
 
         public bool LeftHanded { get; set; }
         public bool ToggleGrab { get; set; }
@@ -63,7 +66,7 @@ namespace CarRepair
         public WorkshopHandInteractor RatchetHand => belt ? belt.RatchetHand : null;
         public void SetFirstSedanTools(bool enabled) { if (belt) belt.SetFirstSedanTools(enabled); }
         public void PlaceFirstRatchet(Transform tray) { if (belt) belt.PlaceFirstRatchet(tray); }
-        internal bool Suspended => !focused || !displayFocused || appPaused || headsetOff || transit != null;
+        internal bool Suspended => !displayFocused || appPaused || (!focused && !desktop) || headsetOff || transit != null;
         internal bool PanelOpen => shift.PanelOpen || shift.Paused;
         internal bool MenuVisible => shift.MenuVisible;
         internal bool ServicingFirstSedan => shift.ActiveJob is FirstSedanJob;
@@ -107,6 +110,23 @@ namespace CarRepair
             CreateCurtain();
             SubsystemManager.GetInstances(displays);
             foreach (var display in displays) display.displayFocusChanged += DisplayFocus;
+            SetupDesktopPreview();
+        }
+
+        // Without a headset the rig supplies no eye pose and no controllers. A desktop
+        // rig walks the camera with the keyboard and simulated controllers feed the same
+        // hands, so the workshop can be tested on a plain PC.
+        void SetupDesktopPreview()
+        {
+            if (UnityEngine.XR.XRSettings.isDeviceActive || headset != null) return;
+            desktop = gameObject.AddComponent<WorkshopDesktopRig>();
+            desktop.Setup(rig,this);
+            desktopInput = gameObject.AddComponent<WorkshopDesktopInput>();
+            desktopInput.Setup(desktop);
+            headset = InputSystem.GetDevice<XRHMD>();
+            // The workshop pauses on focus loss; a desktop session runs unpaused regardless.
+            Time.timeScale = 1f;
+            focused = true;
         }
 
         WorkshopHandInteractor MakeHand(Transform space,string controllerName,bool isLeft)
@@ -216,12 +236,21 @@ namespace CarRepair
                 surfaceJob=shift.ActiveJob;
                 WorkshopToolSurface.Fleet(shift);
             }
+            FollowDesktopWalk();
             CheckPresence();
-            if (landed && !alignedTrackedHead && headset != null && headset.isTracked.isPressed &&
-                (headset.trackingState.ReadValue() & 3) == 3)
+            bool trackedHead = headset != null && headset.isTracked.isPressed &&
+                (headset.trackingState.ReadValue() & 3) == 3;
+            if (landed && !alignedTrackedHead && trackedHead)
             {
                 alignedTrackedHead = true;
                 Align();
+                GateInputs();
+            }
+            // Desktop hands start exposed before their first simulated pose arrives. Reopen
+            // the hands once so the player does not have to release and press again.
+            if (desktop != null && desktopInput != null && !desktopHandsArmed && desktopInput.HeadTracking)
+            {
+                desktopHandsArmed = true;
                 GateInputs();
             }
             belt.Follow(Head,landing.y,torso);
@@ -381,8 +410,57 @@ namespace CarRepair
             return true;
         }
 
+        // The eye follows the desktop camera, so the room-scale landing point follows it too.
+        void FollowDesktopWalk()
+        {
+            if (!desktop) return;
+            desktop.Tick();
+            landing = new Vector3(Head.position.x, landing.y, Head.position.z);
+            // The torso follows the view, which the belt and the walk sweeps rely on.
+            torso = Quaternion.LookRotation(Vector3.ProjectOnPlane(Head.forward, Vector3.up).normalized, Vector3.up);
+            FollowDesktopHands();
+        }
+
+        // The tracked pose drivers and the XR input processors write the hands late in the
+        // frame, so the desktop pose is applied again after they have run.
+        void LateUpdate()
+        {
+            if (desktop) FollowDesktopHands();
+        }
+
+        // Mirror the exact pose staged for the device, so the hands always match the
+        // keyboard and mouse even if the Input System stops sampling the devices.
+        void FollowDesktopHands()
+        {
+            if (!desktop || !desktopInput || !desktop.Ready) return;
+            Transform space = RightHand ? RightHand.parent : null;
+            if (!space) return;
+            if (LeftHand) LeftHand.position = space.TransformPoint(desktopInput.DeviceHandPoses[0].position);
+            if (RightHand) RightHand.position = space.TransformPoint(desktopInput.DeviceHandPoses[1].position);
+            // Interactors may carry their own physics body; it has to land on the hand too.
+            SyncHandBodies();
+        }
+
+        void SyncHandBodies()
+        {
+            if (LeftHand && LeftHand.TryGetComponent(out Rigidbody leftBody))
+            {
+                leftBody.position = LeftHand.position;
+                leftBody.transform.rotation = LeftHand.rotation;
+            }
+            if (RightHand && RightHand.TryGetComponent(out Rigidbody rightBody))
+            {
+                rightBody.position = RightHand.position;
+                rightBody.transform.rotation = RightHand.rotation;
+            }
+        }
+
+        static Vector3 mirror(Transform space, Vector3 local) =>
+            space.position + space.rotation * Vector3.Scale(local, space.lossyScale);
+
         void CheckPresence()
         {
+            if (desktop) { headsetOff = false; headset = InputSystem.GetDevice<XRHMD>(); return; }
             var current = InputSystem.GetDevice<XRHMD>();
             if (headset != current)
             {
@@ -403,6 +481,9 @@ namespace CarRepair
         {
             if (focused == value) return;
             focused = value;
+            // The desktop preview must keep running when the editor window is not focused,
+            // otherwise every interaction is suspended while testing with the mouse.
+            if (desktop) return;
             SystemTransition();
         }
 
@@ -422,6 +503,7 @@ namespace CarRepair
 
         void SystemTransition()
         {
+            if (desktop) { GateInputs(); return; }
             if (shift && (!focused || !displayFocused || appPaused || headsetOff) && !shift.Paused) shift.TogglePause();
             GateInputs();
         }
@@ -560,6 +642,7 @@ namespace CarRepair
         void OnDestroy()
         {
             foreach (var display in displays) display.displayFocusChanged -= DisplayFocus;
+            if (desktopInput) desktopInput.Remove();
             if (left) Destroy(left.gameObject);
             if (right) Destroy(right.gameObject);
             if (curtain) Destroy(curtain);
