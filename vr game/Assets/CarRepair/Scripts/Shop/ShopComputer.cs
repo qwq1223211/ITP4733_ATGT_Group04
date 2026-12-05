@@ -56,8 +56,6 @@ namespace CarRepair
         {
             ShopWallet.Changed += Refresh;
             WorkshopLocale.Changed += Refresh;
-            if (screen) screen.gameObject.layer = LayerMask.NameToLayer("UI");
-            if (resetButton && screen) resetButton.gameObject.layer = screen.gameObject.layer;
             Refresh();
         }
 

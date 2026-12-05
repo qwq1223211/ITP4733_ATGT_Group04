@@ -80,9 +80,14 @@ public static class ShopComputerBuilder
         action.transform.localPosition += Vector3.back * .004f;
 
         // ---- clickable areas ------------------------------------------------------------------
+        // Areas are children of the monitor, positioned in its local space (the panel faces -Z).
+        // The screen area only covers the product readout above the keys, and sits *behind*
+        // the key hit boxes so a ray aimed at a key always reaches the key first.
         var screenHit = NewChild(monitor.transform, "Screen hit area", Vector3.zero, Quaternion.identity).AddComponent<BoxCollider>();
-        screenHit.size = new Vector3(.676f, .300f, .030f);
-        screenHit.center = new Vector3(0, .048f, .015f);
+        screenHit.transform.localPosition = new Vector3(0f, .056f, .020f);
+        screenHit.transform.localRotation = Quaternion.identity;
+        screenHit.size = new Vector3(.676f, .230f, .028f);
+        screenHit.center = Vector3.zero;
         screenHit.isTrigger = true;
 
         var prevLabel = Key(panel.transform, "Prev key", Prev, "<", Paper, TextAlignmentOptions.Center);
@@ -296,16 +301,20 @@ public static class ShopComputerBuilder
     static BoxCollider HitBox(Transform parent, Transform label, Vector4 cell, string name)
     {
         var hit = NewChild(parent, name, label.position, label.rotation).AddComponent<BoxCollider>();
-        hit.size = new Vector3(cell.z, cell.w, .034f);
-        hit.center = new Vector3(0, 0, .014f);
+        hit.size = new Vector3(cell.z, cell.w, .050f);
+        // Push the key hit boxes toward the player so they are always the closest surface.
+        hit.center = new Vector3(0, 0, -.010f);
         hit.isTrigger = true;
         return hit;
     }
 
     static XRSimpleInteractable Simple(BoxCollider area)
     {
-        area.gameObject.layer = LayerMask.NameToLayer("UI");
+        // Match the rest of the workshop: physical interactables live on Default and every
+        // controller (near-far ray and poke) has Default enabled in its interaction layers.
+        area.gameObject.layer = 0;
         if (!area.TryGetComponent<XRSimpleInteractable>(out var simple)) simple = area.gameObject.AddComponent<XRSimpleInteractable>();
+        simple.interactionLayers = 1;
         return simple;
     }
 }
