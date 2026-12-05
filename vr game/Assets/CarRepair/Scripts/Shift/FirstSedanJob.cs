@@ -13,8 +13,8 @@ namespace CarRepair
         public bool HoodOpen => Engine && Engine.IsOpen;
         // The grille contact is unavailable until the cabin lever releases the primary latch.
         internal Transform HoodCue => latch == Latch.Primary
-            ? (cabinGrip.isActiveAndEnabled ? cabinGrip.transform : (guidance ? guidance.DriverDoorContact : null))
-            : (catchGrip.isActiveAndEnabled ? Car.Part("HoodRelease") : (latch == Latch.Unlatched && lip.isActiveAndEnabled ? lip.transform : null));
+            ? (cabinGrip && cabinGrip.isActiveAndEnabled ? cabinGrip.transform : (guidance ? guidance.DriverDoorContact : null))
+            : (catchGrip && catchGrip.isActiveAndEnabled ? Car.Part("HoodRelease") : (latch == Latch.Unlatched && lip && lip.isActiveAndEnabled ? lip.transform : null));
         public override bool CanTravel => !movingHood && !(Wash && Wash.GunHeld) &&
             !(Wiper && Wiper.HoldingBlade) && !(Engine && Engine.BusyHands);
         public override Transform HoodTarget => latch == Latch.Unlatched ? lip.transform : catchGrip.transform;
@@ -92,11 +92,13 @@ namespace CarRepair
                 }
             }
             Car.FitBonnetLip();
+            // Hide the protruding grille safety rod and open directly from the front edge like a shop-prepped bay car.
+            Car.Visible("HoodRelease",false);
+            latch=Latch.Unlatched;
             shop.Player.SetFirstSedanTools(true);
             sound=Car.GetComponent<PartAudio>();
             catchGrip=Handle("Hood safety catch",Car.Point(AshfordServiceCar.CatchTab),new Vector3(.13f,.055f,.085f));
-            FitCabinLever();
-            lip=Handle("Hood leading edge",Car.HoodPoint(AshfordServiceCar.LiftGrip),new Vector3(.27f,.07f,.085f));
+            lip=Handle("Hood leading edge",Car.HoodPoint(AshfordServiceCar.LiftGrip),new Vector3(.36f,.09f,.11f));
             lip.gameObject.SetActive(true);
             Engine=Node(transform,"On-car engine service",Vector3.zero).AddComponent<SedanEngineService>();
             Engine.Build(shop);
@@ -202,13 +204,16 @@ namespace CarRepair
 
         void WorkHood()
         {
-            bool cabinReach=latch==Latch.Primary && guidance.DriverDoorAccessible;
-            if(cabinReach!=cabinGrip.gameObject.activeSelf) cabinGrip.gameObject.SetActive(cabinReach);
+            if(cabinGrip)
+            {
+                bool cabinReach=latch==Latch.Primary && guidance.DriverDoorAccessible;
+                if(cabinReach!=cabinGrip.gameObject.activeSelf) cabinGrip.gameObject.SetActive(cabinReach);
+            }
             if(shop.PanelOpen || shop.Player.Suspended)
             {
                 operatingHand=refusedCloseHand=null;
                 Car.ReleaseCatch(0);
-                cabinLever.position=cabinGrip.transform.position;
+                if(cabinLever && cabinGrip) cabinLever.position=cabinGrip.transform.position;
                 return;
             }
             if(HoodOpen && !closing)
@@ -249,7 +254,7 @@ namespace CarRepair
                 Car.SetHood(hoodAngle);
                 lip.transform.position=Car.HoodPoint(AshfordServiceCar.LiftGrip);
                 if(hoodAngle>0) return;
-                latch=Latch.Primary;
+                latch=Latch.Unlatched;
                 closing=false;
                 lockedRattle=0;
                 lockedTugged=false;
@@ -313,15 +318,15 @@ namespace CarRepair
                 }
                 else
                 {
-                    hoodAngle=Mathf.Clamp(angleAtGrip+Vector3.Dot(travel,Car.Frame.up)*220f,PopAngle,FullOpen);
-                    assisted=hoodAngle>=18f;
+                    hoodAngle=Mathf.Clamp(angleAtGrip+Vector3.Dot(travel,Car.Frame.up)*220f,0f,FullOpen);
+                    assisted=hoodAngle>=15f;
                 }
             }
             else
             {
                 operatingHand=null;
                 if(latch==Latch.Safety) { Car.ReleaseCatch(0); return; }
-                hoodAngle=Mathf.MoveTowards(hoodAngle,PopAngle,Time.deltaTime*55f);
+                hoodAngle=Mathf.MoveTowards(hoodAngle,0f,Time.deltaTime*55f);
             }
             Car.SetHood(hoodAngle);
             lip.transform.position=Car.HoodPoint(AshfordServiceCar.LiftGrip);

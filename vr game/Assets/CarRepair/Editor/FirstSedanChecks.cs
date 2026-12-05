@@ -88,7 +88,7 @@ namespace CarRepair.Editor
             AshfordWorkshopChecks.CheckAssembly(shop);
             yield return AshfordWorkshopChecks.DesktopWindow(shop,"Wash arrival");
             var hood=job.HoodTarget;
-            if(hood.gameObject.activeInHierarchy || job.HoodOpen || job.Wash.Clean) throw new Exception("The primary latch must start locked on dirty arrival.");
+            if(!hood.gameObject.activeInHierarchy || job.HoodOpen || job.Wash.Clean) throw new Exception("The hood must start closed with its front edge ready to lift on dirty arrival.");
             if(!job.Wiper.isActiveAndEnabled || !job.Engine.Point("Right energized reflector").GetComponent<Renderer>().enabled ||
                job.Engine.Point("Left energized reflector").GetComponent<Renderer>().enabled)
                 throw new Exception("Arrival must show the lamp fault and allow independent wiper service.");
@@ -99,12 +99,12 @@ namespace CarRepair.Editor
             shop.Player.Travel(hood.position-hood.forward*.46f-Vector3.up*hood.position.y,hood.forward);
             yield return new WaitForSeconds(.45f);
             yield return FirstSedanPlayerChecks.OpenHoodAtCar(shop,closeAfter:true,useLeftHand:true);
-            if(job.Wash.Clean || job.HoodOpen || hood.gameObject.activeInHierarchy)
+            if(job.Wash.Clean || job.HoodOpen || !hood.gameObject.activeInHierarchy)
                 throw new Exception("The dirty car must allow the hood to reopen after an independent open and close cycle.");
             shop.Player.Travel(new Vector3(original.x,0,original.z),heading);
             yield return new WaitForSeconds(.45f);
             yield return SedanWashExercise.Run(shop);
-            if(hood.gameObject.activeInHierarchy) throw new Exception("Rinsing bypassed the primary hood latch.");
+            if(job.HoodOpen) throw new Exception("Rinsing opened the hood.");
             AshfordWorkshopChecks.StereoPairChecks(shop,false);
             yield return AshfordWorkshopChecks.DesktopWindow(shop,"Rinsed and closed");
             var head=shop.Player.Head;

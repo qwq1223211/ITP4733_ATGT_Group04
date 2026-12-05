@@ -314,8 +314,8 @@ namespace CarRepair.Editor
                 eye.transform.localRotation=pose;
                 shop.ShowHint();
                 yield return new WaitForSecondsRealtime(.45f);
-                Require(job.GetComponentsInChildren<TextMeshPro>().Any(t=>t.name=="Service action" && t.text.Contains("door")),
-                    "Requesting help at the closed hood did not find the driver door.");
+                Require(job.GetComponentsInChildren<TextMeshPro>().Any(t=>t.name=="Service action" && t.text.Contains("front edge")),
+                    "Requesting help at the closed hood did not guide the player to lift the hood.");
                 Capture("11-requested-hood-cue",eye);
             }
 

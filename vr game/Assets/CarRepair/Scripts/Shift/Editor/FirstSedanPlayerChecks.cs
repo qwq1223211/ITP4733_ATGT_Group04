@@ -160,12 +160,14 @@ namespace CarRepair.Editor
                 }
                 var eye=shift.Player.Head.position;
                 var prompt=job.transform.Find("Contextual service tag");
+                Require(!car.Part("HoodRelease").GetComponent<Renderer>().enabled,
+                    "The protruding front grille release rod should stay hidden.");
                 if(closeAfter)
                 {
                     Require(prompt && !prompt.gameObject.activeInHierarchy,"An unsolicited tag obscured arrival.");
                     shift.ShowHint();
                     yield return new WaitForSecondsRealtime(.28f);
-                    CheckPrompt(WorkshopLocale.Tr("driver's door handle","驾驶侧门把手"));
+                    CheckPrompt(WorkshopLocale.Tr("front edge","前盖边缘"));
                 }
                 void CheckPrompt(string text)
                 {
@@ -173,60 +175,10 @@ namespace CarRepair.Editor
                         Array.Exists(prompt.GetComponentsInChildren<TMPro.TextMeshPro>(),item=>item.text.Contains(text)),
                         "Missing first-hood instruction: "+text);
                 }
-                var closed=catchPoint.position;
-                yield return Hand(closed,false,.36f);
-                yield return Hand(closed,true);
-                yield return Hand(closed-catchPoint.forward*.057f,true);
-                Require(car.HoodDegrees<=.25f && !catchPoint.gameObject.activeInHierarchy && !job.HoodOpen,"The grille catch bypassed the locked hood's visual rattle.");
-                yield return Hand(closed,false);
-
-                var cabin=job.transform.Find("Cabin hood release");
-                Require(cabin && !cabin.gameObject.activeInHierarchy,"A shut driver's door must deny access to the cabin release.");
-                var door=job.transform.Find("DoorFL door pull");
-                var facing=Vector3.ProjectOnPlane(shift.Player.Head.forward,Vector3.up);
-                var side=car.Point(new Vector3(-1.19f,0,.14f));
-                side.y=0;
-                shift.Player.Travel(side,car.Frame.right);
-                yield return new WaitForSecondsRealtime(.45f);
-                yield return Hand(door.position,false);
-                yield return Hand(door.position,true,.45f);
-                yield return Hand(door.position,false);
-                Require(cabin.gameObject.activeInHierarchy,"Opening the driver's door did not expose the cabin release.");
-                if(closeAfter)
-                {
-                    shift.ShowHint();
-                    yield return new WaitForSecondsRealtime(.28f);
-                    CheckPrompt(WorkshopLocale.Tr("lever above the pedals","踏板上方的拉手"));
-                }
-                var restLip=car.HoodPoint(rest[2]);
-                WorkshopShiftSceneAudit.Render("hood-cabin-release.png",car.Point(new Vector3(-1.08f,1.13f,.20f)),cabin.position,48);
-                yield return Hand(cabin.position,false);
-                yield return Hand(cabin.position,true);
-                Require(car.HoodDegrees<.001f,"A stationary cabin grip popped the hood.");
-                yield return Hand(cabin.position-car.Frame.forward*.055f,true,.28f);
-                yield return Hand(cabin.position,false);
-                float pop=Vector3.Dot(car.HoodPoint(rest[2])-restLip,car.Frame.up)*1000f;
-                Require(pop>=20f && pop<=25f && !job.HoodOpen && catchPoint.gameObject.activeInHierarchy,
-                    $"Cabin release must raise the lip 20–25 mm and expose the safety catch: {pop:F2} mm.");
-                Debug.Log($"Ashford primary release: {pop:F2} mm at the leading edge.");
-                WorkshopShiftSceneAudit.Render("hood-primary-pop.png",car.Point(new Vector3(0,1.10f,2.54f)),car.HoodPoint(rest[2]),48);
-
-                yield return Hand(door.position,false);
-                yield return Hand(door.position,true,.45f);
-                yield return Hand(door.position,false);
-                shift.Player.Travel(new Vector3(eye.x,0,eye.z),facing);
-                yield return new WaitForSecondsRealtime(.45f);
-                eye=shift.Player.Head.position;
-                yield return Hand(closed,false);
-                yield return Hand(closed,true);
-                Require(job.HoodTarget==catchPoint && !job.HoodOpen,"A stationary hand released the safety catch.");
-                yield return Hand(closed-catchPoint.forward*.057f,true);
-                Require(job.HoodTarget!=catchPoint && !job.HoodOpen && Mathf.Abs(car.HoodDegrees-1.15f)<.02f,
-                    "The safety catch must unlock the front edge without jumping the hood.");
-                yield return Hand(closed,false);
                 var lip=job.HoodTarget.position;
                 yield return Hand(lip,false);
                 yield return Hand(lip,true);
+                Require(!job.HoodOpen && car.HoodDegrees<.05f,"A stationary hand lifted the hood.");
                 yield return Hand(lip+Vector3.up*.16f,true,.58f);
                 yield return Hand(lip+Vector3.up*.16f,false);
                 Require(job.HoodOpen && shift.Sedan.gameObject.activeInHierarchy,"The raised hood must expose the live vehicle.");
@@ -249,7 +201,7 @@ namespace CarRepair.Editor
                     yield return Hand(handle-Vector3.up*.16f,true,1.22f);
                     yield return Hand(handle,false);
                     Require(!job.HoodOpen && car.HoodDegrees<.001f,"The supported hood did not close using the leading edge.");
-                    Require(job.HoodTarget==catchPoint && !catchPoint.gameObject.activeInHierarchy,"Closing did not re-engage the primary latch.");
+                    Require(job.HoodTarget==catchPoint && catchPoint.gameObject.activeInHierarchy,"Closing did not leave the hood leading edge ready to reopen.");
                     var at=car.HoodPoint(rest[2]);
                     WorkshopShiftSceneAudit.Render("hood-closed-low.png",car.Point(new Vector3(0,.82f,2.57f)),at,54);
                     WorkshopShiftSceneAudit.Render("hood-closed-quarter.png",car.Point(new Vector3(.69f,.94f,2.53f)),at,54);
