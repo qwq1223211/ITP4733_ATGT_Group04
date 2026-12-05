@@ -955,5 +955,74 @@ namespace CarRepair
         public static Mesh MakeBevelButtonMesh(Vector3 size) =>
             GetOrBuild($"BevelBtn_{size.x:F3}_{size.y:F3}_{size.z:F3}",
                 () => BeveledBox(size, Mathf.Min(size.x, Mathf.Min(size.y, size.z)) * .16f));
+
+        public static Mesh BuildKnurledKnobMesh(float diameter, float depth) =>
+            GetOrBuild($"KnurledKnob_{diameter:F3}_{depth:F3}", () =>
+            {
+                float r = diameter * .5f;
+                float hz = depth * .5f;
+                return Lathe(new[]
+                {
+                    new Ring(-hz, r * .92f),
+                    new Ring(-hz + .003f, r),
+                    new Ring(hz - .004f, r),
+                    new Ring(hz, r * .88f),
+                }, 20, alongY: false, capStart: true, capEnd: true, fluteDepth: r * .055f, fluteCount: 16);
+            });
+
+        /// <summary>
+        /// Enhances imported fleet vehicle clearcoat, glass, alloy and rubber PBR response on runtime instances
+        /// without mutating shared project material assets. Returns cloned materials for clean OnDisable disposal.
+        /// </summary>
+        public static List<Material> UpgradeFleetVehicleMaterials(Transform vehicleRoot)
+        {
+            var created = new List<Material>();
+            if (!vehicleRoot) return created;
+            foreach (var r in vehicleRoot.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                var src = r.sharedMaterials;
+                if (src == null || src.Length == 0) continue;
+                var upgraded = new Material[src.Length];
+                for (int i = 0; i < src.Length; i++)
+                {
+                    if (!src[i]) continue;
+                    var clone = new Material(src[i]) { name = src[i].name + " (PBR)" };
+                    string n = src[i].name.ToLowerInvariant();
+                    Color col = clone.HasProperty("_BaseColor") ? clone.GetColor("_BaseColor") : clone.color;
+                    float lum = col.r * .299f + col.g * .587f + col.b * .114f;
+                    float sat = Mathf.Max(col.r, Mathf.Max(col.g, col.b)) - Mathf.Min(col.r, Mathf.Min(col.g, col.b));
+                    if (n.Contains("glass") || n.Contains("window") || n.Contains("windscreen"))
+                    {
+                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .15f);
+                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .94f);
+                    }
+                    else if (n.Contains("tyre") || n.Contains("tire") || n.Contains("rubber") || n.Contains("bumper") || lum < .16f)
+                    {
+                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .04f);
+                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .18f);
+                    }
+                    else if (n.Contains("chrome") || n.Contains("alloy") || n.Contains("rim") || n.Contains("metal") || (lum > .58f && sat < .12f))
+                    {
+                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .82f);
+                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .76f);
+                    }
+                    else if (n.Contains("lamp") || n.Contains("lens") || n.Contains("light") || n.Contains("tail"))
+                    {
+                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .12f);
+                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .90f);
+                    }
+                    else
+                    {
+                        // Automotive clearcoat body paint
+                        if (clone.HasProperty("_Metallic")) clone.SetFloat("_Metallic", .24f);
+                        if (clone.HasProperty("_Smoothness")) clone.SetFloat("_Smoothness", .78f);
+                    }
+                    upgraded[i] = clone;
+                    created.Add(clone);
+                }
+                r.sharedMaterials = upgraded;
+            }
+            return created;
+        }
     }
 }

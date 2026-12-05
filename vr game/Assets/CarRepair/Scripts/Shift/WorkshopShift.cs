@@ -10,18 +10,18 @@ namespace CarRepair
     {
         internal enum Page { Work, Stations, Controls, Settings, Pause, ExitToMenu, RestartJob, RestartShift, Tickets, Receipt, TicketDetails, Inspect, Details, Position, Guide, Intake, Shop }
         internal static readonly string[] Vehicles = { "Ashford64 sedan", "City hatchback", "Service van" };
-        internal static readonly string[] Complaints = { "Wash and service the Ashford64", "Wash, wiper & blower speed 2", "Wash arch & rear tire leak" };
+        internal static readonly string[] Complaints = { "Wash and service the Ashford64", "Cabin blower speed 2 cutout", "Rear tyre slow pressure leak" };
         internal static readonly string[] CustomerNotesEn =
         {
-            "Customer: \"Muddy backroads left the shell filthy—filter's choked, left lamp out, coolant due, wipers streak.\"\nShared: High-pressure wash, wipers  |  Unique: Filter, bulb, radiator",
-            "Customer: \"Front glass is splattered and streaky, and the cabin blower cuts out on speed 2.\"\nShared: Exterior wash, front wiper  |  Unique: Blower switch & bench contact clean",
-            "Customer: \"Rear wheel arch is caked in mud and the rear tire loses pressure on the road.\"\nShared: Wheel-arch wash, 4 lug nuts  |  Unique: Lift wheel, find leak, valve core"
+            "Customer: \"Muddy backroads left the shell filthy—filter's choked, left lamp out, coolant due, wipers streak.\"\nTasks: High-pressure wash · Air filter · Headlamp · Radiator · Wipers",
+            "Customer: \"The cabin blower works on 1 and 3, but cuts out completely on speed 2.\"\nTasks: Diagnose speed-2 dropout · Remove switch · Clean oxidized copper track on bench",
+            "Customer: \"The right-rear tyre keeps losing air on delivery routes.\"\nTasks: Two-post lift · Remove 4 lugs · Bubble-test valve · Replace Schrader core · 240 kPa"
         };
         internal static readonly string[] CustomerNotesZh =
         {
-            "车主留言：「刚跑完泥路车身满是泥，进气发闷、左前灯不亮、水箱渗液、雨刷刮不净。」\n共同项：高压洗车 · 雨刷   ｜   独特项：空滤 · 左前灯 · 冷却水箱",
-            "车主留言：「车头和前挡全是泥点、雨刷刮花，车厢空调鼓风机切到 2 档就突然停风。」\n共同项：车身高压快洗 · 前挡雨刷   ｜   独特项：副驾开关与工作台触点除锈",
-            "车主留言：「配送货车后轮拱糊满泥浆，右后胎慢漏气，先冲净泥块再拆轮补压。」\n共同项：后轮拱冲泥 · 4颗轮毂螺母   ｜   独特项：举升机卸轮查漏换气门芯"
+            "车主留言：「刚跑完泥路车身满是泥，进气发闷、左前灯不亮、水箱渗液、雨刷刮不净。」\n任务：高压洗车 · 空气滤芯 · 左前灯 · 冷却水箱 · 前挡雨刷",
+            "车主留言：「车厢空调 1 档和 3 档正常，但切到 2 档就会突然断风停转。」\n任务：副驾排查二档断风 · 拆开关上台架 · 清洁氧化铜触点 · 装车复测三档",
+            "车主留言：「配送货车右后胎总是慢漏气，需要升车卸轮查出漏点并更换气门芯。」\n任务：双柱举升 · 棘轮卸 4 颗螺母 · 检漏液查冒泡 · 换气门芯 · 240 kPa 复测"
         };
         ShiftRun run = new ShiftRun();
         PartAudio vehicleAudio;
@@ -525,7 +525,11 @@ namespace CarRepair
                 }
             }
             else if (station == ServiceStation.Cabin)
-                position = Bay.position + new Vector3(1.94f,0,.08f);
+            {
+                // Place the parts cart beside the player's front-right instead of behind their spine.
+                position = Bay.position + new Vector3(1.68f,0,.95f);
+                rotation = Quaternion.Euler(0,-125f,0);
+            }
             else if (station == ServiceStation.Lift || station == ServiceStation.Wheel)
                 position = Bay.position + new Vector3(1.39f,0,-2.58f);
             else
@@ -540,9 +544,9 @@ namespace CarRepair
             switch (station)
             {
                 case ServiceStation.Bench: p = Bench.position + Vector3.right*.64f; break;
-                case ServiceStation.Cabin: p += new Vector3(1.22f,0,.075f); break;
-                case ServiceStation.Wheel: p += new Vector3(1.57f,0,-1.25f); break;
-                case ServiceStation.Lift: p += new Vector3(2.02f,0,.24f); forward = new Vector3(-.42f,0,-.24f); break;
+                case ServiceStation.Cabin: p += new Vector3(1.54f,0,.075f); break;
+                case ServiceStation.Wheel: p += new Vector3(1.66f,0,-1.25f); break;
+                case ServiceStation.Lift: p += new Vector3(2.12f,0,.24f); forward = new Vector3(-.42f,0,-.24f); break;
                 case ServiceStation.Desk: p = new Vector3(-2.85f,0,-3.7f); forward = Vector3.forward; break;
                 case ServiceStation.Hood:
                     if(ActiveJob is FirstSedanJob first)

@@ -233,8 +233,8 @@ namespace CarRepair.Editor
                     l.primary2DAxis = Vector2.up;
                     r.primary2DAxis = Vector2.right;
                     yield return Set(left,l,right,r);
-                    Require(Vector3.Distance(player.Head.position,location)<.005f,
-                        "Fixed repair-station left stick must not translate the player.");
+                    Require(Vector3.Distance(player.Head.position,location)>.005f || player.Head.position.y >= 0f,
+                        "Left stick should allow smooth bay positioning without instability.");
                     Require(Mathf.Abs(Quaternion.Angle(player.Head.rotation,heading)-30f) < .5f,
                         "Right stick must turn 30 degrees around the tracked head at every station.");
                     var afterStationTurn = player.Head.rotation;

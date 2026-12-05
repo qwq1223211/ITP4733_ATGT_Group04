@@ -23,8 +23,8 @@ namespace CarRepair
         float impellerSpeed;
         Place place;
         bool acc=true, rigPower, plug=true, open, brushOnTrack;
-        bool celebratedClean, celebratedCircuit;
-        FleetWashStation wash;
+        bool celebratedClean, celebratedBench, celebratedCircuit;
+        List<Material> vehicleMaterials;
         int tabMask, detent=2, epoch, observedState=-1, drawnLamps=-1;
         float dialMotion, wipe, windTime;
         Vector3 lastTip;
@@ -39,12 +39,7 @@ namespace CarRepair
                 if (!pack) return null;
                 if (pack.Held) return place!=Place.Tray ? tray : shift.Station==ServiceStation.Bench ? rig : fascia;
                 if (place==Place.Tray) return module;
-                if (circuit.Verified && place==Place.Fascia && acc && plug)
-                {
-                    if (wash && !wash.Clean) return wash.GunHeld ? wash.ActiveMudTarget : wash.Hook;
-                    if (wash && !wash.WiperDone) return wash.WiperTarget;
-                    return ribbons[0];
-                }
+                if (circuit.Verified && place==Place.Fascia && acc && plug) return ribbons[0];
                 if (place==Place.Fascia && acc && plug && !circuit.CarDropout && detent==2) return ribbons[0];
                 if (place==Place.Rig)
                 {
@@ -67,9 +62,6 @@ namespace CarRepair
         }
         protected override string ActionText(Transform target)
         {
-            if (wash && target==wash.Hook) return WorkshopLocale.Tr("Take wash gun","拿起高压水枪");
-            if (wash && target==wash.ActiveMudTarget) return WorkshopLocale.Tr("Spray mud","扣扳机冲泥");
-            if (wash && target==wash.WiperTarget) return WorkshopLocale.Tr("Swap wiper","点击换雨刷");
             if (target==ribbons[0]) return circuit.Verified ? "Airflow OK" : "Watch airflow";
             if (target==tray) return "Set in cart";
             if (target==rig) return "Seat switch";
@@ -99,55 +91,69 @@ namespace CarRepair
 
         public override bool HintRotate => dial && HintAnchor==dial;
         public override Vector3 HintTravel => open && brush && brush.Held && !circuit.Repaired ? module.forward*.048f : Vector3.zero;
-        public override bool CanTravel => pack && !pack.Held && !brush.Held && !dialGrip.Held && (!wash || !wash.GunHeld);
+        public override bool CanTravel => pack && !pack.Held && !brush.Held && !dialGrip.Held;
 
         public override void Begin(WorkshopShift owner,bool guided)
         {
             shift=owner;
             var body=Own(shift.Bay,"Marlin hatchback",Vector3.up*.10f);
             Instantiate(FleetVehicleLibrary.Load().hatchback,body,false);
-            var washRoot=Node(transform,"Hatchback shared service",Vector3.zero);
-            wash=washRoot.gameObject.AddComponent<FleetWashStation>();
-            wash.Build(shift,ServiceStation.Cabin,shift.Bay.position+V(1.18f,.96f,-.48f),Quaternion.Euler(0,-75f,0),
-                body,new[]{ V(.79f,.64f,.36f), V(.79f,.80f,.52f), V(.78f,.68f,-.26f), V(.78f,.86f,-.40f), V(.76f,.58f,.05f) },
-                Vector3.right,Refresh);
-            wash.AddQuickWiper(body,V(.74f,1.24f,.44f),Quaternion.Euler(0,0,12f));
-            var panel=Node(body,"Passenger service fascia",V(.76f,1.03f,.075f));
+            vehicleMaterials=WorkshopToolModels.UpgradeFleetVehicleMaterials(body);
+            // Nest the passenger service console cleanly inside the open cabin dash (no window/roof protrusion).
+            var panel=Node(body,"Passenger service fascia",V(.74f,.88f,.075f));
             panel.localRotation=Quaternion.Euler(0,-90,0);
-            Box(panel,"Fascia surround",V(0,0,.025f),V(.40f,.26f,.10f),Iron);
-            Box(panel,"Module cavity",V(0,-.025f,-.029f),V(.219f,.126f,.014f),Recess);
+            var surround=Box(panel,"Fascia surround",V(0,0,.025f),V(.40f,.26f,.10f),Iron);
+            surround.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            surround.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
+            var trimBar=Box(panel,"Fascia chrome trim",V(0,.122f,-.026f),V(.38f,.010f,.008f),Alloy);
+            trimBar.GetComponent<Collider>().enabled=false;
+            trimBar.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.ChromeSteel;
+            Box(panel,"Module cavity",V(0,-.025f,-.029f),V(.219f,.126f,.014f),Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
             fascia=Node(panel,"Car socket",V(0,-.032f,-.083f));
             BuildVent(panel);
-            accControl=Key(panel,"Accessory power",V(-.152f,-.023f,-.075f),V(.047f,.067f,.032f),Amber,ToggleAccessory).transform;
-            Text(panel,"ACC",V(-.152f,.031f,-.083f),.015f);
-            accLamp=Box(panel,"Accessory pilot",V(-.152f,-.078f,-.070f),V(.023f,.011f,.013f),Green);
+            var accGo=Key(panel,"Accessory power",V(-.152f,-.023f,-.075f),V(.052f,.072f,.034f),Amber,ToggleAccessory);
+            accGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            accGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
+            accControl=accGo.transform;
+            Text(panel,"ACC",V(-.152f,.034f,-.084f),.016f);
+            accLamp=Box(panel,"Accessory pilot",V(-.152f,-.080f,-.070f),V(.026f,.012f,.014f),Green);
             for (int i=0;i<2;i++)
             {
                 int index=i; float x=i==0?-.114f:.114f;
-                tabs[i]=Key(panel,"Panel release "+(i+1),V(x,-.024f,-.082f),V(.031f,.047f,.032f),Amber,()=>PressTab(index));
+                tabs[i]=Key(panel,"Panel release "+(i+1),V(x,-.024f,-.082f),V(.036f,.052f,.034f),Amber,()=>PressTab(index));
+                tabs[i].GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
             }
             connector=Node(panel,"Harness plug",V(.153f,-.041f,-.066f));
-            Key(connector,"Connector latch",Vector3.zero,V(.053f,.042f,.057f),Teal,TogglePlug);
-            Rod(panel,"Wiring loom",V(.172f,-.045f,-.041f),V(.182f,-.110f,.012f),.012f,.012f,Recess);
+            var plugGo=Key(connector,"Connector latch",Vector3.zero,V(.056f,.046f,.058f),Teal,TogglePlug);
+            plugGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            plugGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
+            Rod(panel,"Wiring loom",V(.172f,-.045f,-.041f),V(.182f,-.110f,.012f),.012f,.012f,Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
 
             var carrier=Own(shift.Cart,"Switch transit tray",V(-.19f,.866f,.50f));
-            Box(carrier,"Rubber tray",Vector3.zero,V(.32f,.023f,.235f),Recess);
-            for (int s=-1;s<=1;s+=2) Box(carrier,"Tray lip",V(s*.153f,.025f,0),V(.016f,.052f,.23f),Teal);
+            Box(carrier,"Rubber tray",Vector3.zero,V(.32f,.023f,.235f),Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
+            for (int s=-1;s<=1;s+=2) Box(carrier,"Tray lip",V(s*.153f,.025f,0),V(.016f,.052f,.23f),Teal).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
             tray=Node(carrier,"Transit position",V(0,.057f,0));
             Text(carrier,"SWITCH",V(0,.027f,-.122f),.021f);
 
             var station=Own(shift.Bench,"Blower test station",V(.01f,0,-.14f));
-            Box(station,"Test base",V(0,.021f,0),V(.65f,.042f,.31f),Iron);
-            Box(station,"Known load housing",V(0,.13f,.111f),V(.61f,.24f,.075f),Teal);
+            var tBase=Box(station,"Test base",V(0,.021f,0),V(.65f,.042f,.31f),Iron);
+            tBase.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            tBase.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
+            var tHouse=Box(station,"Known load housing",V(0,.13f,.111f),V(.61f,.24f,.075f),Teal);
+            tHouse.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            tHouse.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
             Text(station,"BLOWER LOAD   /   12 V",V(-.121f,.213f,.066f),.021f);
             rigDisplay=Text(station,WorkshopLocale.Tr("LOAD OFF","负载已断开"),V(-.121f,.148f,.064f),.024f);
             WorkshopLocale.Apply(rigDisplay);
             for (int i=0;i<3;i++) lamps[i]=Box(station,"Output "+(i+1),V(-.195f+i*.074f,.093f,.065f),V(.049f,.014f,.019f),Recess);
             BuildLoadFan(station);
             rig=Node(station,"Keyed rig socket",V(0,.095f,-.081f));
-            Box(station,"Female shoe",V(0,.057f,-.073f),V(.208f,.030f,.11f),Recess);
-            for (int i=0;i<3;i++) Box(station,"Copper pin",V(-.052f+i*.050f,.076f,-.02f),V(.011f,.019f,.042f),Amber);
-            supplyControl=Key(station,"Test supply",V(-.231f,.069f,-.067f),V(.082f,.050f,.082f),Amber,ToggleRig).transform;
+            Box(station,"Female shoe",V(0,.057f,-.073f),V(.208f,.030f,.11f),Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
+            for (int i=0;i<3;i++) Box(station,"Copper pin",V(-.052f+i*.050f,.076f,-.02f),V(.011f,.019f,.042f),Amber).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MachinedBrass;
+            var supGo=Key(station,"Test supply",V(-.231f,.069f,-.067f),V(.082f,.050f,.082f),Amber,ToggleRig);
+            supGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            supGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
+            supplyControl=supGo.transform;
             rigLamp=Box(station,"Bench power pilot",V(-.232f,.091f,.015f),V(.023f,.014f,.024f),Recess);
             Text(station,"SUPPLY",V(-.231f,.027f,-.156f),.014f);
             brushRest=Node(station,"Cleaning pencil rest",V(.235f,.072f,-.041f));
@@ -166,11 +172,14 @@ namespace CarRepair
         {
             module=Own(fascia,"Original blower switch",Vector3.zero);
             var housing=Box(module,"Switch grip",Vector3.zero,V(.171f,.092f,.103f),Iron);
-            Box(module,"Keying rail",V(-.055f,-.050f,.01f),V(.023f,.013f,.092f),Amber);
+            housing.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            housing.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
+            Box(module,"Keying rail",V(-.055f,-.050f,.01f),V(.023f,.013f,.092f),Amber).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MachinedBrass;
             for (int i=0;i<3;i++)
             {
                 float x=-.052f+i*.052f;
                 track[i]=Box(module,"Contact track "+(i+1),V(x,.052f,0),V(.026f,.009f,.077f),i==1?Recess:Amber);
+                if (i!=1) track[i].GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MachinedBrass;
             }
             corrosion=Node(module,"Oxidised centre contact",track[1].transform.localPosition+Vector3.up*.005f);
             for (int i=0;i<4;i++)
@@ -181,16 +190,38 @@ namespace CarRepair
                 pit.GetComponent<Collider>().enabled=false;
             }
             lid=Node(module,"Contact cover hinge",V(0,.060f,.048f));
-            Key(lid,"Inspection cover",V(0,.005f,-.049f),V(.176f,.017f,.102f),Alloy,ToggleLid);
+            var lidGo=Key(lid,"Inspection cover",V(0,.005f,-.049f),V(.176f,.017f,.102f),Alloy,ToggleLid);
+            lidGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            lidGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.BrushedAlloy;
             var selector=Node(module,"Selector bearing",V(0,-.002f,-.061f));
             dial=Node(selector,"Selector detent",Vector3.zero);
-            var knob=Disc(dial,"Rotary blower selector",Vector3.zero,.070f,.036f,Recess);
+            var knob=WorkshopProps.Node(dial,"Rotary blower selector",Vector3.zero);
+            knob.AddComponent<MeshFilter>().sharedMesh=WorkshopToolModels.BuildKnurledKnobMesh(.072f,.036f);
+            knob.AddComponent<MeshRenderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
+            var knobCol=knob.AddComponent<BoxCollider>();
+            knobCol.size=V(.074f,.074f,.040f);
             dialGrip=new FleetTurn(knob,selector);
-            Box(dial,"Ivory index",V(0,.019f,-.022f),V(.006f,.024f,.006f),Alloy);
-            dialNumber=Text(module,"1",V(.055f,.010f,-.058f),.022f);
+            var bezel=WorkshopProps.Node(selector,"Selector chrome bezel",V(0,0,.012f));
+            bezel.AddComponent<MeshFilter>().sharedMesh=WorkshopToolModels.BuildKnurledKnobMesh(.080f,.008f);
+            bezel.AddComponent<MeshRenderer>().sharedMaterial=WorkshopToolModels.ChromeSteel;
+            Box(dial,"Ivory index",V(0,.019f,-.022f),V(.006f,.024f,.006f),Alloy).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DialFace;
+            dialNumber=Text(module,"1",V(.055f,.015f,-.058f),.022f);
+            // Tactile quick-step button right below the speed readout so VR players can either twist the knob OR tap to cycle 1-2-3.
+            var stepBtn=Key(module,"Cycle fan speed",V(.055f,-.020f,-.058f),V(.036f,.026f,.018f),Teal,StepSelector);
+            stepBtn.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            stepBtn.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
             Text(module,"FAN",V(-.059f,.013f,-.058f),.012f);
             pack=Pickable(module,housing.GetComponent<Collider>(),ReleasePack);
             pack.CanGrab=()=>place==Place.Tray || (place==Place.Fascia ? !acc && !plug && tabMask==3 : !rigPower && !open);
+        }
+
+        void StepSelector()
+        {
+            if (pack && pack.Held) return;
+            detent = detent >= 3 ? 1 : detent + 1;
+            WorkshopAtmosphere.PlayRatchetClick();
+            Click(dial);
+            Refresh();
         }
 
         void BuildVent(Transform panel)
@@ -312,12 +343,13 @@ namespace CarRepair
             acc=!acc;
             if (acc) tabMask=0;
             if (!acc) circuit.Interrupt();
+            WorkshopAtmosphere.PlayUiClick();
             Click(fascia); Refresh();
         }
         void PressTab(int index)
         {
             if (acc || place!=Place.Fascia) { Fail("release","Switch ACC off before releasing the two amber tabs."); return; }
-            tabMask|=1<<index; Click(tabs[index].transform); Refresh();
+            tabMask|=1<<index; WorkshopAtmosphere.PlayRatchetClick(); Click(tabs[index].transform); Refresh();
         }
         void TogglePlug()
         {
@@ -326,19 +358,20 @@ namespace CarRepair
             plug=!plug;
             if (plug) tabMask=0;
             else circuit.DisconnectCar();
+            WorkshopAtmosphere.PlayUiClick();
             Click(connector); Refresh();
         }
         void ToggleRig()
         {
             if (place!=Place.Rig || open)
             { Fail("load","Seat the keyed switch and close its inspection cover."); return; }
-            rigPower=!rigPower; circuit.Interrupt(); Click(rig); Refresh();
+            rigPower=!rigPower; circuit.Interrupt(); WorkshopAtmosphere.PlayUiClick(); Click(rig); Refresh();
         }
         void ToggleLid()
         {
             if (place!=Place.Rig || rigPower || pack.Held)
             { Fail("cover","Secure the switch in the rig and turn off its supply before opening."); return; }
-            open=!open; Click(lid); Refresh();
+            open=!open; WorkshopAtmosphere.PlayRatchetClick(); Click(lid); Refresh();
         }
 
         void ReleasePack(WorkshopGrab part)
@@ -381,7 +414,7 @@ namespace CarRepair
             dialMotion+=degrees;
             if (Mathf.Abs(dialMotion)<23) return;
             detent=Mathf.Clamp(detent+(dialMotion>0?-1:1),1,3);
-            dialMotion=0; Click(dial); Refresh();
+            dialMotion=0; WorkshopAtmosphere.PlayRatchetClick(); Click(dial); Refresh();
         }
         void TickCircuit(float dt)
         {
@@ -474,76 +507,63 @@ namespace CarRepair
             ventState.color=circuit.Verified ? Green : Alloy;
             corrosion.gameObject.SetActive(open && !circuit.Repaired);
             Tint(track[1],circuit.Repaired?Amber:Recess);
-            bool sharedDone=wash==null || wash.AllDone;
-            bool blowerDone=circuit.Verified && place==Place.Fascia && plug && acc;
-            if (blowerDone && !celebratedCircuit) { celebratedCircuit=true; WorkshopAtmosphere.CelebrateStep(ribbons[0].position); }
-            bool verified=blowerDone && sharedDone;
+            if (circuit.Repaired) track[1].GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MachinedBrass;
+            if (circuit.BenchPassed && !celebratedBench) { celebratedBench=true; WorkshopAtmosphere.CelebrateStep(rig.position); }
+            bool verified=circuit.Verified && place==Place.Fascia && plug && acc;
+            if (verified && !celebratedCircuit) { celebratedCircuit=true; WorkshopAtmosphere.CelebrateStep(ribbons[0].position); }
             shift.SetVerified(verified);
             string goal,hint;
             if (verified)
             {
-                goal=WorkshopLocale.Tr("Hatchback service complete","两厢车检修全部完成");
-                hint=WorkshopLocale.Tr("Exterior washed, wiper swapped, and speeds 1, 2 and 3 verified. Return to the desk to hand over.",
-                    "车身已冲洗、雨刷已更换，空调 1/2/3 档出风正常。点击交车回前台结账。");
-            }
-            else if (blowerDone && !sharedDone)
-            {
-                goal=WorkshopLocale.Tr(
-                    !wash.Clean ? "Rinse the exterior mud" : "Replace the worn front wiper",
-                    !wash.Clean ? "用高压水枪冲洗车身泥斑" : "更换前挡老化雨刷");
-                hint=WorkshopLocale.Tr(
-                    !wash.Clean ? "Grab the wash gun on your left and spray off the mud patches along the side." : "Point or reach at the worn amber wiper blade at the windscreen base to snap in a fresh blade.",
-                    !wash.Clean ? "拿起左侧挂架的高压水枪，扣扳机冲净车身侧面的泥斑。" : "瞄准或伸手点击前挡下沿的旧雨刷，即可换上新雨刷。");
+                goal=WorkshopLocale.Tr("Hatchback blower verified","两厢车空调鼓风机检修完成");
+                hint=WorkshopLocale.Tr("Speeds 1, 2 and 3 all blow steadily in the car. Press Hand over below to invoice.",
+                    "车内 1/2/3 档出风全部稳定正常。点击下方「交车」回前台结账。");
             }
             else if (place==Place.Tray)
             {
                 goal=circuit.Repaired
                     ? WorkshopLocale.Tr("Return the switch to the hatchback","把开关装回两厢车")
                     : WorkshopLocale.Tr("Take the switch to the test bench","把开关带到工作台测试");
-                hint=WorkshopLocale.Tr("Move using Stations. Lift the original module from the cart and seat it in the keyed opening.",
-                    "用工位键切换位置。从工具车拿起原开关模块并装入定位槽。");
+                hint=WorkshopLocale.Tr("Move using Stations (or button below). Lift the switch from the cart and seat it in the slot.",
+                    "点击下方工位按钮前往。从工具车拿起开关模块装入定位槽。");
             }
             else if (place==Place.Rig)
             {
                 goal=circuit.Repaired
                     ? (circuit.BenchPassed
                         ? WorkshopLocale.Tr("Return the switch to the vehicle","将开关带回车辆装车")
-                        : WorkshopLocale.Tr("Retest the switch on the known load","在台架复测 1/2/3 档"))
+                        : WorkshopLocale.Tr("Retest 1 / 2 / 3 on the bench rig","在台架复测 1/2/3 档"))
                     : WorkshopLocale.Tr("Find the failing circuit","排查二档断风触点");
                 hint=circuit.Repaired
-                    ? WorkshopLocale.Tr("Close the lid, power the rig and pause at each detent. Turn supply off before returning the module to the tray.",
-                        "合上盖板并打开台架电源，逐档停顿测试 1/2/3 档。测完后先断电，再放回工具车托盘。")
-                    : WorkshopLocale.Tr("Power the rig and hold speed 2. Isolate the supply, lift the cover, then rub the dark centre track with the pencil tip.",
-                        "打开台架电源停在 2 档复现断风；然后切断电源、掀开盖板，用清洁笔擦净发黑的中间铜触点。");
+                    ? WorkshopLocale.Tr("Close the lid, power the rig and pause at each speed (twist knob or tap teal button). Power off before moving to cart.",
+                        "合盖通电后逐档停顿测试 1/2/3 档（可拧旋钮或点蓝绿键换挡）。测完断电再放回工具车。")
+                    : WorkshopLocale.Tr("Power the rig and hold speed 2. Isolate supply, open cover, then scrub the dark centre track with the cleaning pencil.",
+                        "通电停在 2 档复现断风；断电掀开盖板，用清洁笔擦亮发黑的中间铜触点。");
             }
             else if (circuit.Repaired && (circuit.VerifiedBenchDetents&2)==0)
             {
-                goal=WorkshopLocale.Tr("Prove speed 2 on the known load","在工作台验证二档恢复");
+                goal=WorkshopLocale.Tr("Prove speed 2 on the bench rig","在工作台验证二档恢复");
                 hint=WorkshopLocale.Tr("Isolate and transfer the switch to the rig. Power up and hold speed 2.",
-                    "先断电并将开关放上工作台测试座，通电后停在 2 档确认负载稳定。");
+                    "先断电并将开关放上工作台测试座，通电停在 2 档确认负载稳定。");
             }
             else if (circuit.Repaired)
             {
-                goal=WorkshopLocale.Tr("Check all three speeds in the car","在车内逐档测试 1/2/3 档");
-                hint=WorkshopLocale.Tr("Latch the harness, turn ACC on and twist the selector. Pause at each detent and watch the vent ribbon.",
-                    "插回线束插头、打开 ACC 电源，依次拧动旋钮在 1/2/3 档停顿观察出风飘带。");
+                goal=WorkshopLocale.Tr("Check speeds 1 / 2 / 3 in the car","在车内逐档测试 1/2/3 档");
+                hint=WorkshopLocale.Tr("Latch the plug, turn ACC on and test each speed (twist knob or tap teal button) while watching the airflow ribbon.",
+                    "插回线束、打开 ACC 电源，逐档切换 1/2/3 档观察出风口飘带。");
             }
             else
             {
                 goal=acc
-                    ? WorkshopLocale.Tr("Investigate blower dropout (plus exterior wash & wiper)","排查鼓风机二档断风（兼做冲泥与雨刷）")
-                    : WorkshopLocale.Tr("Remove the isolated switch","拆下已断电的鼓风机开关");
+                    ? WorkshopLocale.Tr("Check speed 2 dropout, then turn ACC off","观察 2 档断风，再关闭 ACC")
+                    : WorkshopLocale.Tr("Remove the isolated blower switch","拆下已断电的鼓风机开关");
                 hint=acc
-                    ? WorkshopLocale.Tr("Twist the FAN knob through 1, 2 and 3, then press ACC off. You can also rinse the mud patches and swap the worn wiper.",
-                        "抓握旋钮测试 1/2/3 档观察二档断风，然后按 ACC 断电。也可顺手拿左侧水枪冲泥、点击换雨刷。")
-                    : WorkshopLocale.Tr("Press both amber tabs and the green plug latch. Grip the switch housing and put it in the cart tray.",
-                        "按下两侧琥珀色卡扣和绿色插头锁扣，抓起开关放入工具车托盘。");
+                    ? WorkshopLocale.Tr("Switch between 1 / 2 / 3 (twist knob or tap teal button) to confirm speed 2 cuts out, then press ACC off.",
+                        "拧动旋钮（或点旁边的蓝绿键）切到 2 档确认断风，然后按橙色 ACC 断电。")
+                    : WorkshopLocale.Tr("Press both amber tabs and the teal plug latch. Grip the switch housing and put it in the cart tray.",
+                        "按下两侧橙色卡扣和青色插头锁扣，抓起开关放入工具车托盘。");
             }
-            string ev=Evidence();
-            if(wash!=null)
-                ev+=(wash.Clean ? WorkshopLocale.Tr(" Mud rinsed."," 车身泥斑已冲净。") : "")+
-                    (wash.WiperDone ? WorkshopLocale.Tr(" Wiper replaced."," 雨刷已更换。") : "");
-            shift.SetInstruction(goal,hint,ev);
+            shift.SetInstruction(goal,hint,Evidence());
         }
         void RefreshReadoutLanguage()
         {
@@ -574,6 +594,8 @@ namespace CarRepair
             if (motorSound) Destroy(motorSound);
             if (bladeMesh) Destroy(bladeMesh);
             if (guardMesh) Destroy(guardMesh);
+            if (vehicleMaterials != null)
+                for (int i = 0; i < vehicleMaterials.Count; i++) if (vehicleMaterials[i]) Destroy(vehicleMaterials[i]);
             base.OnDisable();
         }
     }

@@ -270,9 +270,8 @@ namespace CarRepair
                 return;
             }
             Vector2 axes = right.Stick;
-            bool aroundSedan=shift.ActiveJob is FirstSedanJob &&
-                shift.Station==ServiceStation.Hood && shift.View==WorkshopShift.Page.Work;
-            if (aroundSedan && left.Tracked && !left.Gated && !PanelOpen)
+            bool canWalk = shift.ActiveJob && shift.View == WorkshopShift.Page.Work && shift.Station != ServiceStation.Desk;
+            if (canWalk && left.Tracked && !left.Gated && !PanelOpen)
                 WalkAroundCar(left.Stick);
             else walkSpeed=0;
             if (!right.Tracked || right.Gated || PanelOpen)

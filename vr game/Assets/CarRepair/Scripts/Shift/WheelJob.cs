@@ -27,8 +27,8 @@ namespace CarRepair
         bool mountedReading;
         float sampledPressure;
         bool restoreLegacy,fluidTouch,coreEngaged;
-        bool celebratedCore, celebratedSeal;
-        FleetWashStation wash;
+        bool celebratedCore, celebratedSeal, celebratedBubble;
+        System.Collections.Generic.List<Material> vehicleMaterials;
         int epoch=-1,lastPressure=-1,observedState=-1;
         float liftHeight,demand,spinAngle,coreTurn,bubbleTime;
         readonly RatchetStroke pawl=new RatchetStroke();
@@ -37,7 +37,7 @@ namespace CarRepair
         bool Moving=>Mathf.Abs(liftHeight-demand)>.0001f;
         bool AtAxle=>!Moving && Mathf.Abs(liftHeight-AxleStop)<.005f;
         bool AllLugs(int depth) { for(int i=0;i<lugs.Length;i++) if(lugs[i].Steps!=depth) return false; return true; }
-        public override bool CanTravel=>tyre && !Moving && !tyre.Held && !key.Held && !bottle.Held && !spare.Held && !spin.Held && (!wash || !wash.GunHeld);
+        public override bool CanTravel=>tyre && !Moving && !tyre.Held && !key.Held && !bottle.Held && !spare.Held && !spin.Held;
         public override Transform InspectTarget=>place==Place.Hub?axle:wheel;
         public override ServiceStation? SuggestedStation
         {
@@ -46,7 +46,6 @@ namespace CarRepair
                 if(!tyre || Moving || tyre.Held) return null;
                 if(place==Place.Cart) return shift.Station==ServiceStation.Bench ? ServiceStation.Wheel : shift.Station==ServiceStation.Wheel ? ServiceStation.Bench : (ServiceStation?)null;
                 if(shift.Station==ServiceStation.Lift && (AtAxle || ReadyForReading)) return ServiceStation.Wheel;
-                if(ReadyForReading && mountedReading && wash && !wash.Clean && shift.Station!=ServiceStation.Wheel) return ServiceStation.Wheel;
                 if(shift.Station==ServiceStation.Wheel && place==Place.Hub && !AtAxle && !ReadyForReading) return ServiceStation.Lift;
                 if(shift.Station==ServiceStation.Wheel && place==Place.Hub && test.Passed && AtAxle && AllLugs(2)) return ServiceStation.Lift;
                 return null;
@@ -58,11 +57,7 @@ namespace CarRepair
             get
             {
                 if(!tyre) return null;
-                if(ReadyForReading)
-                {
-                    if(mountedReading && wash && !wash.Clean) return wash.GunHeld ? wash.ActiveMudTarget : wash.Hook;
-                    return readingHandle;
-                }
+                if(ReadyForReading) return readingHandle;
                 if(tyre.Held) return place!=Place.Cart ? cart : shift.Station==ServiceStation.Bench ? rack : axle;
                 if(shift.Station==ServiceStation.Lift && AtAxle && place==Place.Hub && !AllLugs(2)) return null;
                 if(shift.Station==ServiceStation.Lift && (Moving || !AtAxle || test.Passed)) return test.Passed?lowStop:highStop;
@@ -83,8 +78,6 @@ namespace CarRepair
         }
         protected override string ActionText(Transform target)
         {
-            if (wash && target==wash.Hook) return WorkshopLocale.Tr("Take wash gun","拿起高压水枪");
-            if (wash && target==wash.ActiveMudTarget) return WorkshopLocale.Tr("Spray arch mud","冲净轮拱泥块");
             if (Moving) return "Lift moving";
             if (target==readingHandle) return mountedReading ? "240 kPa OK" : "Read pressure";
             if (target==highStop) return "Press WHEEL";
@@ -144,16 +137,13 @@ namespace CarRepair
             BuildLift(lift);
             var van=Node(moving,"Courier service van",Vector3.zero);
             var vanVisual=Instantiate(FleetVehicleLibrary.Load().van,van,false);
-            var washRoot=Node(transform,"Van wheel-arch wash",Vector3.zero);
-            wash=washRoot.gameObject.AddComponent<FleetWashStation>();
-            wash.Build(shift,ServiceStation.Wheel,shift.Bay.position+V(1.42f,.96f,-1.80f),Quaternion.Euler(0,-75f,0),
-                van,new[]{ V(.84f,.76f,-1.25f), V(.84f,.64f,-.90f), V(.84f,.64f,-1.60f), V(.84f,.46f,-1.68f), V(.84f,.90f,-1.42f) },
-                Vector3.right,Refresh);
+            vehicleMaterials=WorkshopToolModels.UpgradeFleetVehicleMaterials(van);
             var shell=van.gameObject.AddComponent<BoxCollider>();
             shell.center=V(0,.92f,-.03f); shell.size=V(1.61f,1.24f,4.08f);
             axle=Node(van,"Right rear axle",V(.88f,.36f,-1.25f));
             var rotor=Disc(axle,"Rear brake drum",V(-.050f,0,0),.33f,.14f,Iron);
             rotor.transform.localRotation=Quaternion.Euler(0,0,90);
+            rotor.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
             lugMesh = MechanicalHardware.MakeHexHead();
             lugSounds = axle.gameObject.AddComponent<PartAudio>();
             var samples = shift.Sedan.GetComponentInChildren<PartAudio>(true);
@@ -218,20 +208,20 @@ namespace CarRepair
             foreach(int sign in new[]{-1,1})
             {
                 float x=1.55f*sign;
-                Box(lift,"Bolted column base",V(x,.052f,0),V(.47f,.104f,.48f),Iron);
+                Box(lift,"Bolted column base",V(x,.052f,0),V(.47f,.104f,.48f),Iron).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
                 Box(lift,"Column foot seam",V(x,.111f,0),V(.235f,.017f,.310f),Iron).GetComponent<Collider>().enabled=false;
-                Box(lift,"Stationary post",V(x,1.47f,0),V(.214f,2.84f,.29f),Teal);
-                Box(lift,"Guide rail",V(x-sign*.12f,1.39f,0),V(.04f,2.62f,.116f),Alloy);
+                Box(lift,"Stationary post",V(x,1.47f,0),V(.214f,2.84f,.29f),Teal).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
+                Box(lift,"Guide rail",V(x-sign*.12f,1.39f,0),V(.04f,2.62f,.116f),Alloy).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.ChromeSteel;
                 for(int j=0;j<6;j++) Box(lift,"Safety lock notch",V(x+sign*.108f,.42f+j*.32f,.07f),V(.014f,.032f,.062f),Recess);
-                Box(moving,"Sliding carriage",V(x-sign*.095f,.32f,0),V(.20f,.39f,.33f),Iron);
+                Box(moving,"Sliding carriage",V(x-sign*.095f,.32f,0),V(.20f,.39f,.33f),Iron).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
                 foreach(int end in new[]{-1,1})
                 {
                     var pivot=V(x-sign*.12f,.198f,end*.091f);
                     var elbow=V(sign*1.06f,.198f,end*.32f);
                     var pad=V(sign*.67f,.201f,end*.89f);
-                    Rod(moving,"Swing arm sleeve",pivot,elbow,.17f,.098f,Amber);
-                    Rod(moving,"Telescopic support arm",elbow,pad,.104f,.073f,Alloy);
-                    WorkshopProps.Cylinder(moving,"Load pad",pad+Vector3.up*.050f,V(.16f,.027f,.16f),Recess);
+                    Rod(moving,"Swing arm sleeve",pivot,elbow,.17f,.098f,Amber).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
+                    Rod(moving,"Telescopic support arm",elbow,pad,.104f,.073f,Alloy).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.BrushedAlloy;
+                    WorkshopProps.Cylinder(moving,"Load pad",pad+Vector3.up*.050f,V(.16f,.027f,.16f),Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MatteRubber;
                     foreach (int side in new[]{-1,1})
                     {
                         var anchor=V(x+side*.167f,.108f,end*.163f);
@@ -242,7 +232,9 @@ namespace CarRepair
             }
             control=Node(lift,"Lift pendant",V(1.70f,1.20f,0));
             control.localRotation=Quaternion.Euler(0,-90,0);
-            Box(control,"Control enclosure",Vector3.zero,V(.32f,.36f,.084f),Iron);
+            var enc=Box(control,"Control enclosure",Vector3.zero,V(.32f,.36f,.084f),Iron);
+            enc.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            enc.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
             WorkshopProps.Cylinder(control,"Cable gland",V(.086f,-.19f,0),V(.035f,.013f,.035f),Recess).GetComponent<Collider>().enabled=false;
             Rod(control,"Control loom",V(.086f,-.198f,0),V(.086f,-.27f,.07f),.015f,.015f,Recess).GetComponent<Collider>().enabled=false;
             liftReadout=Text(control,"DELIVERY",V(0,.117f,-.048f),.021f);
@@ -253,7 +245,9 @@ namespace CarRepair
                 int stop=i;
                 string label=i==0?"LOW":"WHEEL";
                 float x=i==0 ? -.068f : .068f;
-                var button=Key(control,label+" lift stop",V(x,-.018f,-.060f),V(.078f,.058f,.036f),i==2?Amber:Teal,()=>SetHeight(stop));
+                var button=Key(control,label+" lift stop",V(x,-.018f,-.060f),V(.082f,.062f,.038f),i==2?Amber:Teal,()=>SetHeight(stop));
+                button.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+                button.GetComponent<Renderer>().sharedMaterial=i==2 ? WorkshopToolModels.SafetyOrange : WorkshopToolModels.AnodizedTeal;
                 if(i==0) lowStop=button.transform;
                 if(i==2) highStop=button.transform;
                 Text(control,label,V(x,-.084f,-.048f),.014f);
@@ -284,14 +278,29 @@ namespace CarRepair
             crank=Node(spinAxis,"Inspection crank",Vector3.zero);
             Box(crank,"Crank arm",V(.096f,0,0),V(.201f,.025f,.023f),Alloy);
             var handle=Disc(crank,"Turn wheel handle",V(.189f,0,-.034f),.047f,.093f,Amber);
+            handle.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
             crankGrip=handle.transform;
             spin=new FleetTurn(handle,spinAxis);
+            // Quick-step spin button on the stand base so seated players can either crank physically OR tap to bring the valve up.
+            var spinBtn=Key(stand,"Step wheel rotation",V(.18f,.50f,-.18f),V(.068f,.044f,.032f),Teal,()=>
+            {
+                if (place!=Place.Rack) return;
+                TurnSpindle(60f);
+                WorkshopAtmosphere.PlayRatchetClick();
+                Click(crankGrip);
+            });
+            spinBtn.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            spinBtn.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
             var baseplate=Own(shift.Bench,"Pressure and leak station",V(-.17f,.03f,-.22f));
-            Box(baseplate,"Pressure console",V(0,.052f,0),V(.48f,.11f,.23f),Iron);
-            Box(baseplate,"Instrument back",V(0,.14f,.073f),V(.46f,.14f,.052f),Teal);
+            var pConsole=Box(baseplate,"Pressure console",V(0,.052f,0),V(.48f,.11f,.23f),Iron);
+            pConsole.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            pConsole.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
+            var pBack=Box(baseplate,"Instrument back",V(0,.14f,.073f),V(.46f,.14f,.052f),Teal);
+            pBack.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            pBack.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
             gauge=Text(baseplate,"196 kPa",V(-.068f,.152f,.041f),.026f);
             var scale=Node(baseplate,"Tyre pressure dial",V(.100f,.141f,.039f));
-            Disc(scale,"Gauge face",Vector3.zero,.109f,.008f,Recess);
+            Disc(scale,"Gauge face",Vector3.zero,.109f,.008f,Recess).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
             for(int i=0;i<=10;i++)
             {
                 float rad=Mathf.Deg2Rad*Mathf.Lerp(205,-25,i/10f);
@@ -299,10 +308,15 @@ namespace CarRepair
                     i==8?V(.008f,.012f,.005f):V(.004f,.007f,.005f),i==8?Green:Alloy);
             }
             pressureNeedle=Node(scale,"Live pressure needle",V(0,0,-.012f));
-            Box(pressureNeedle,"Pointer",V(.018f,0,0),V(.040f,.004f,.003f),Amber);
+            Box(pressureNeedle,"Pointer",V(.018f,0,0),V(.040f,.004f,.003f),Amber).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DialNeedle;
             Text(baseplate,"TEST PRESSURE   240 kPa",V(0,.202f,.042f),.015f);
-            ventButton=Key(baseplate,"Bleed pressure",V(-.126f,.117f,-.041f),V(.119f,.032f,.069f),Red,()=>Pressure(false)).transform;
-            fillButton=Key(baseplate,"Regulated fill",V(.126f,.117f,-.041f),V(.119f,.032f,.069f),Teal,()=>Pressure(true)).transform;
+            var ventGo=Key(baseplate,"Bleed pressure",V(-.126f,.117f,-.041f),V(.119f,.034f,.069f),Red,()=>Pressure(false));
+            ventGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            ventButton=ventGo.transform;
+            var fillGo=Key(baseplate,"Regulated fill",V(.126f,.117f,-.041f),V(.119f,.034f,.069f),Teal,()=>Pressure(true));
+            fillGo.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
+            fillGo.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
+            fillButton=fillGo.transform;
             bleedLamp=Box(baseplate,"Pressure pilot",V(0,.114f,-.039f),V(.025f,.012f,.024f),Amber);
             Text(baseplate,"VENT       240 kPa FILL",V(0,.063f,-.120f),.017f);
             keyRest=Node(baseplate,"Core driver rest",V(.172f,.114f,.014f));
@@ -593,21 +607,20 @@ namespace CarRepair
             observedState=StateBits();
             bool ready=ReadyForReading;
             if(!ready || Mathf.Abs(sampledPressure-test.Pressure)>.01f) mountedReading=false;
+            if(test.ValveBubbles && !celebratedBubble) { celebratedBubble=true; WorkshopAtmosphere.CelebrateStep(stem.position); }
             if(test.Passed && !celebratedSeal) { celebratedSeal=true; WorkshopAtmosphere.CelebrateStep(stem.position); }
-            bool washDone=wash==null || wash.Clean;
-            bool wheelVerified=ready && mountedReading;
-            bool verified=wheelVerified && washDone;
+            bool verified=ready && mountedReading;
             tyreTag.gameObject.SetActive(place==Place.Hub && !test.Replaced);
             if(tyreTagText) SetLocalizedText(tyreTagText,WorkshopLocale.Tr("LOW TYRE","胎压过低"));
             mountedGauge.gameObject.SetActive(ready);
-            mountedReadout.text=wheelVerified?Mathf.RoundToInt(sampledPressure)+" kPa":"-- kPa";
+            mountedReadout.text=verified?Mathf.RoundToInt(sampledPressure)+" kPa":"-- kPa";
             shift.SetVerified(verified);
             RefreshLiftReadout();
             for(int i=0;i<lugs.Length;i++)
             {
                 var lug = lugs[i];
                 lug.SuggestedLoosen = !test.Passed;
-                Tint(lug.Head.gameObject,lug.Steps == 2 ? Alloy : Amber);
+                lug.Head.GetComponent<Renderer>().sharedMaterial = lug.Steps == 2 ? WorkshopToolModels.ChromeSteel : WorkshopToolModels.SafetyOrange;
                 lug.Socket.gameObject.SetActive(place == Place.Hub);
             }
             visibleCore.gameObject.SetActive(!test.EmptyStem);
@@ -617,20 +630,14 @@ namespace CarRepair
             string goal,hint;
             if(verified)
             {
-                goal=WorkshopLocale.Tr("Van wheel & wash verified","厢式货车检修全部完成");
-                hint=WorkshopLocale.Tr("Wheel arch washed, tire repaired at 240 kPa, and lift lowered. Hand over to collect payment.",
-                    "后轮拱泥浆已冲净、胎压 240 kPa 正常且举升台已降落。点击交车回前台结账。");
-            }
-            else if(wheelVerified && !washDone)
-            {
-                goal=WorkshopLocale.Tr("Rinse the rear wheel-arch mud","用高压水枪冲净后轮拱泥浆");
-                hint=WorkshopLocale.Tr("At Rear wheel, grab the wash gun on your left and spray off the mud patches around the arch.",
-                    "切到「后轮」工位，拿起左侧高压水枪冲净轮拱四周的泥块即可交车。");
+                goal=WorkshopLocale.Tr("Van wheel service complete","厢式货车后轮检修完成");
+                hint=WorkshopLocale.Tr("Valve core replaced, 240 kPa verified on the hub, and lift lowered. Press Hand over below to invoice.",
+                    "气门芯已更换、装车实测 240 kPa 正常且举升台已降落。点击下方「交车」回前台结账。");
             }
             else if(ready)
             {
                 goal=WorkshopLocale.Tr("Read the installed tyre pressure","读取装车后的实测胎压");
-                hint=WorkshopLocale.Tr("At Rear wheel, squeeze the amber key on the long-reach gauge. Compare the reading with 240 kPa.",
+                hint=WorkshopLocale.Tr("At Rear wheel, press the amber key on the long-reach gauge to verify 240 kPa.",
                     "在「后轮」工位按下长杆胎压表的琥珀色按键，确认读数达到 240 kPa。");
             }
             else if(Moving)
@@ -646,17 +653,17 @@ namespace CarRepair
                     : WorkshopLocale.Tr("Secure all four wheel lugs","用棘轮扳手拧紧四颗轮毂螺母");
                 hint=AllLugs(2)
                     ? WorkshopLocale.Tr("At the lift pendant press LOW.","在举升台控制盒按下 LOW 降到底。")
-                    : WorkshopLocale.Tr("Select tighten. Seat the socket on each lug and turn until seated.",
+                    : WorkshopLocale.Tr("Set ratchet to TIGHTEN. Seat the socket on each lug and swing until seated.",
                         "将棘轮扳手切到拧紧（TIGHTEN），逐一拧紧 4 颗轮毂螺母。");
             }
             else if(place==Place.Hub)
             {
                 goal=AtAxle
-                    ? WorkshopLocale.Tr("Wash arch mud & remove the rear wheel","冲净轮拱泥块并拆下后轮")
+                    ? WorkshopLocale.Tr("Remove the right rear wheel","拆下右后车轮")
                     : WorkshopLocale.Tr("Raise the van to wheel height","将货车举升至拆轮高度");
                 hint=AtAxle
-                    ? WorkshopLocale.Tr("At Wheel, spray off the arch mud with the wash gun, then loosen all 4 lugs with the ratchet and place the wheel in the cart.",
-                        "在「后轮」工位先用左侧水枪冲净轮拱泥块，再用腰间棘轮扳手松开 4 颗螺母，卸下车轮放上工具车。")
+                    ? WorkshopLocale.Tr("Take the ratchet from your hip, flip pawl to LOOSEN, undo all 4 lugs and set the wheel in the cart.",
+                        "从腰间拿起棘轮扳手并拨到「松开」，依次卸下 4 颗螺母后将车轮抱上低位工具车。")
                     : WorkshopLocale.Tr("At the lift pendant press WHEEL and wait for its lock.",
                         "在举升台控制盒按下 WHEEL 升至后轮高度并等待锁定。");
             }
@@ -665,8 +672,8 @@ namespace CarRepair
                 goal=test.Passed
                     ? WorkshopLocale.Tr("Return the wheel to its original hub","把修好的车轮装回后轮毂")
                     : WorkshopLocale.Tr("Take the wheel to the pressure stand","把车轮搬到工作台检测架");
-                hint=WorkshopLocale.Tr("Change stations with empty hands. Lift the wheel from the low cart trough and seat it on the spindle.",
-                    "空手切换工位，从低位工具车抱起车轮装到对应转轴上。");
+                hint=WorkshopLocale.Tr("Switch station with empty hands. Lift the wheel from the low cart trough and seat it on the spindle.",
+                    "空手点击下方工位按钮切换。从低位工具车抱起车轮装到对应转轴上。");
             }
             else if(test.Passed)
             {
@@ -683,23 +690,24 @@ namespace CarRepair
             else if(test.EmptyStem)
             {
                 goal=WorkshopLocale.Tr("Fit a new valve core","装入新气门芯");
-                hint=WorkshopLocale.Tr("Lift the green insertion sleeve. Align its brass tip with the empty stem and release.",
-                    "拿起绿色新气门芯套筒，将黄铜端头对准已放气的气门嘴松手装入。");
+                hint=WorkshopLocale.Tr("Lift the teal insertion sleeve. Align its brass tip with the empty stem and release.",
+                    "拿起青色新气门芯套筒，将黄铜端头对准已放气的气门嘴松手装入。");
             }
             else
             {
                 goal=WorkshopLocale.Tr("Locate the slow leak","排查慢漏气位置");
-                hint=WorkshopLocale.Tr("Turn the crank to bring the valve up. Dab the tread and valve with the fluid wick. Vent to zero before turning the core driver anticlockwise.",
-                    "摇动曲柄把气门嘴转到上方，用检漏液分别点涂胎面与气门嘴；发现漏气后先按 VENT 放气至零，再逆时针旋出旧气门芯。");
+                hint=WorkshopLocale.Tr("Turn the crank (or tap teal spin button) to bring the valve up. Dab tread and valve with leak fluid, VENT to zero, then unscrew the old core.",
+                    "摇动曲柄（或点青色旋转键）把气门嘴转到上方，用检漏液点涂胎面与气门嘴；发现冒泡后按 VENT 放气至零，再用拆芯起子逆时针旋出旧芯。");
             }
-            string ev=Evidence()+(wash!=null && wash.Clean ? WorkshopLocale.Tr(" Wheel arch washed."," 后轮拱泥浆已冲净。") : "");
-            shift.SetInstruction(goal,hint,ev);
+            shift.SetInstruction(goal,hint,Evidence());
         }
         protected override void OnDisable()
         {
             if(escapingAir) escapingAir.Stop();
             if(leakSound) Destroy(leakSound);
             if(lugMesh) Destroy(lugMesh);
+            if(vehicleMaterials!=null)
+                for(int i=0;i<vehicleMaterials.Count;i++) if(vehicleMaterials[i]) Destroy(vehicleMaterials[i]);
             base.OnDisable();
             if(legacy) legacy.SetActive(restoreLegacy);
             RestoreLegacyLiftMasts();
