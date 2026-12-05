@@ -185,6 +185,11 @@ namespace CarRepair
             {"Lift interlock: seat the wheel, secure all four lugs and free both hands.","升降台已锁定：装好车轮、紧固四颗螺母并空出双手。"},
             {"The stem is empty. Fit the replacement core first.","气门嘴是空的，请先装上新气门芯。"},
             {"Core under pressure. Use VENT and check the gauge first.","轮胎尚有压力，请先按放气并读表。"},
+            {"Tool shop","工具商店"},
+            {"Work orders","工单中心"},
+            {"Accept work order","签收工单"},
+            {"Return to bay","返回工位"},
+            {"Tool upgrades","工具升级"},
         };
 
         internal static string Display(string text)

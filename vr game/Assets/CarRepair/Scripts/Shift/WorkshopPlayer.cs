@@ -25,9 +25,10 @@ namespace CarRepair
         internal void SeatRatchet(Transform head) { socketHead=head; seatFrame=Time.frameCount; }
         WorkshopJob surfaceJob;
         BoxCollider sedanFootprint;
-        BoxCollider partsCartCounter;
         Collider workshopFloor;
         readonly RaycastHit[] walkHits=new RaycastHit[48];
+        readonly Collider[] walkOverlaps=new Collider[32];
+        readonly HashSet<Collider> activeWalkOverlaps=new HashSet<Collider>();
         float walkSpeed;
         const float MinimumWalkStepSquared=1e-12f;
         Quaternion torso;
@@ -44,6 +45,8 @@ namespace CarRepair
 
         public bool LeftHanded { get; set; }
         public bool ToggleGrab { get; set; }
+        public bool SmoothTurn { get; set; }
+        public bool NaturalDropTools { get; set; } = true;
         public float BeltHeight { get; set; }
         public bool BeltFront { get; set; }
         public bool Haptics { get; set; } = true;
@@ -63,6 +66,8 @@ namespace CarRepair
         public WorkshopHandInteractor RatchetHand => belt ? belt.RatchetHand : null;
         public void SetFirstSedanTools(bool enabled) { if (belt) belt.SetFirstSedanTools(enabled); }
         public void PlaceFirstRatchet(Transform tray) { if (belt) belt.PlaceFirstRatchet(tray); }
+        internal void ApplyUpgrades(ShiftRun run) { if (belt) belt.ApplyUpgrades(run); }
+        internal void UpdateSedanFootprint(Transform sedan) => sedanFootprint = sedan ? sedan.GetComponent<BoxCollider>() : null;
         internal bool Suspended => !focused || !displayFocused || appPaused || headsetOff || transit != null;
         internal bool PanelOpen => shift.PanelOpen || shift.Paused;
         internal bool MenuVisible => shift.MenuVisible;
@@ -75,8 +80,6 @@ namespace CarRepair
             shift = owner;
             WorkshopToolSurface.Stationary(owner);
             sedanFootprint=owner.Sedan.GetComponent<BoxCollider>();
-            var counter=owner.Cart.Find("Counter");
-            if(counter) partsCartCounter=counter.GetComponent<BoxCollider>();
             foreach (var box in owner.Cart.root.GetComponentsInChildren<BoxCollider>())
                 if (box.name=="Floor_Main") { workshopFloor=box; break; }
             rig = FindObjectOfType<XROrigin>();
@@ -147,6 +150,7 @@ namespace CarRepair
         internal void Travel(Vector3 floorPoint,Vector3 horizontalForward,System.Action onAligned)
         {
             if (!Head) return;
+            WorkshopGrab.RecallAllDropped();
             landing = floorPoint;
             facing = Vector3.ProjectOnPlane(horizontalForward,Vector3.up).normalized;
             if (facing.sqrMagnitude < .001f) facing = Vector3.forward;
@@ -224,6 +228,18 @@ namespace CarRepair
                 Align();
                 GateInputs();
             }
+            if (ViewingStation && Head)
+            {
+                // Follow real physical body turns with a natural 36-degree shoulder deadzone
+                // so the tool belt never freezes across the player's front/hands after turning in real life.
+                var headFlat = Vector3.ProjectOnPlane(Head.forward, Vector3.up);
+                if (headFlat.sqrMagnitude > .04f)
+                {
+                    var headYaw = Quaternion.LookRotation(headFlat.normalized, Vector3.up);
+                    if (Quaternion.Angle(torso, headYaw) > 36f)
+                        torso = Quaternion.Slerp(torso, headYaw, Mathf.Min(1f, Time.unscaledDeltaTime * 6f));
+                }
+            }
             belt.Follow(Head,landing.y,torso);
             // World-space menu keys also move when the pause menu freezes FixedUpdate.
             Physics.SyncTransforms();
@@ -259,14 +275,36 @@ namespace CarRepair
             if (aroundSedan && left.Tracked && !left.Gated && !PanelOpen)
                 WalkAroundCar(left.Stick);
             else walkSpeed=0;
-            if (!right.Tracked || right.Gated || (!aroundSedan && shift.Station!=ServiceStation.Desk) || PanelOpen)
+            if (!right.Tracked || right.Gated || PanelOpen)
             { snapReady=false; return; }
-            if (axes.sqrMagnitude < .09f) snapReady = true;
-            if (!snapReady || Mathf.Abs(axes.x) < .73f || Mathf.Abs(axes.y) > .48f) return;
-            snapReady = false;
-            float turn = 30f * Mathf.Sign(axes.x);
-            rig.RotateAroundCameraUsingOriginUp(turn);
-            torso = Quaternion.AngleAxis(turn,Vector3.up) * torso;
+            if (SmoothTurn)
+            {
+                float mag = Mathf.Abs(axes.x);
+                if (mag > .22f && mag > Mathf.Abs(axes.y) * .9f)
+                {
+                    float dt = Mathf.Min(.05f, Time.unscaledDeltaTime);
+                    float speed = 95f * Mathf.Pow(Mathf.InverseLerp(.22f, 1f, Mathf.Min(mag, 1f)), 1.35f);
+                    RotateRig(Mathf.Sign(axes.x) * speed * dt);
+                }
+            }
+            else
+            {
+                if (Mathf.Abs(axes.x) < .24f) snapReady = true;
+                if (!snapReady || Mathf.Abs(axes.x) < .58f || Mathf.Abs(axes.x) < Mathf.Abs(axes.y) * 1.15f) return;
+                snapReady = false;
+                RotateRig(30f * Mathf.Sign(axes.x));
+            }
+        }
+
+        void RotateRig(float degrees)
+        {
+            if (!rig || !Head || Mathf.Abs(degrees) < .0001f) return;
+            Vector3 pivot = Head.position;
+            rig.RotateAroundCameraUsingOriginUp(degrees);
+            torso = Quaternion.AngleAxis(degrees, Vector3.up) * torso;
+            WorkshopToolContact.OnRigRotated(pivot, degrees);
+            if (belt) belt.Follow(Head, landing.y, torso);
+            Physics.SyncTransforms();
         }
 
         void WalkAroundCar(Vector2 stick)
@@ -312,11 +350,39 @@ namespace CarRepair
                 var head=upper+moved;
                 if(first) step=first.AllowWalkEscape(feet,head,radius,step);
                 if(step.sqrMagnitude<=MinimumWalkStepSquared) break;
-                // The tracked head can enter the solid countertop between stick steps.
-                // Reject deeper input and let the sweeps continue against every other shape.
-                var cartExit=Vector3.zero;
-                bool overlapsCounter=first && TryWalkEscape(partsCartCounter,feet,head,radius,out cartExit);
-                if(overlapsCounter && Vector3.Dot(step,cartExit)<-.000001f) break;
+                // Universal overlap escape: if the player's physical head/body slightly entered ANY
+                // solid collider (parts cart, workbench, lift, wall, etc.), block only deeper inward
+                // travel and let the player slide along or freely back out — never freeze locomotion.
+                activeWalkOverlaps.Clear();
+                int overlapCount=Physics.OverlapCapsuleNonAlloc(feet,head,radius,walkOverlaps,
+                    first ? ~WorkshopToolSurface.Mask : Physics.AllLayers,QueryTriggerInteraction.Ignore);
+                for (int o=0;o<overlapCount;o++)
+                {
+                    var col=walkOverlaps[o];
+                    if (!col || col.isTrigger || col==workshopFloor) continue;
+                    if (col.transform.IsChildOf(rig.transform) || col.transform.IsChildOf(shift.transform) ||
+                        col.transform.IsChildOf(transform)) continue;
+                    if (col.attachedRigidbody && col.attachedRigidbody.TryGetComponent<WorkshopGrab>(out _)) continue;
+                    activeWalkOverlaps.Add(col);
+                    Vector3 exit;
+                    if (col is BoxCollider box && TryWalkEscape(box,feet,head,radius,out exit))
+                    {
+                        if (Vector3.Dot(step,exit)<-.000001f) step=Vector3.ProjectOnPlane(step,exit);
+                    }
+                    else
+                    {
+                        Vector3 mid=(feet+head)*.5f;
+                        Vector3 closest=col.ClosestPoint(mid);
+                        Vector3 away=Vector3.ProjectOnPlane(mid-closest,Vector3.up);
+                        if (away.sqrMagnitude<1e-6f) away=Vector3.ProjectOnPlane(mid-col.bounds.center,Vector3.up);
+                        if (away.sqrMagnitude>1e-6f)
+                        {
+                            exit=away.normalized;
+                            if (Vector3.Dot(step,exit)<-.000001f) step=Vector3.ProjectOnPlane(step,exit);
+                        }
+                    }
+                }
+                if(step.sqrMagnitude<=MinimumWalkStepSquared) break;
                 float length=step.magnitude;
                 Vector3 direction=step/length;
                 float allowed=length;
@@ -329,9 +395,10 @@ namespace CarRepair
                     {
                         var hit=walkHits[i];
                         var shape=hit.collider;
-                        if (!shape || shape.transform.IsChildOf(rig.transform) || shape.transform.IsChildOf(shift.transform)) continue;
+                        if (!shape || shape==workshopFloor || shape.transform.IsChildOf(rig.transform) ||
+                            shape.transform.IsChildOf(shift.transform) || shape.transform.IsChildOf(transform)) continue;
                         if (doorsOnly && !first.IsDoorWalkProxy(shape)) continue;
-                        if(overlapsCounter && shape==partsCartCounter) continue;
+                        if (activeWalkOverlaps.Contains(shape)) continue;
                         // A real sidestep or a moving door can put the tracked capsule inside a
                         // proxy. The escape constraint above handles this contact, not the cast.
                         if(first && (doorsOnly || shape==first.ChassisWalkProxy) &&
@@ -454,9 +521,60 @@ namespace CarRepair
 
         internal bool IsBeltTool(IXRSelectInteractable target) => belt && belt.IsTool(target);
         internal bool IsToolSwitch(IXRInteractable target) => belt && belt.IsSwitch(target);
-        public void RecallTools() { if (belt) belt.Recall(); }
+        public void RecallTools() { WorkshopGrab.RecallAllDropped(); if (belt) belt.Recall(); }
         public void CueRatchet() { if (belt) belt.CueRatchet(); }
-        public void ResetTools() { if (belt) belt.ResetTools(); GateInputs(); }
+        public void ResetTools() { WorkshopGrab.RecallAllDropped(); if (belt) belt.ResetTools(); GateInputs(); }
+
+        internal float FloorHeight => workshopFloor ? workshopFloor.bounds.max.y : landing.y;
+
+        internal bool TryKeepDroppedToolSafe(Vector3 position, out Vector3 safePos)
+        {
+            safePos = position;
+            bool corrected = false;
+            float minY = FloorHeight + .028f;
+            if (safePos.y < minY)
+            {
+                safePos.y = minY;
+                corrected = true;
+            }
+            if (workshopFloor)
+            {
+                var room = workshopFloor.bounds;
+                float cx = Mathf.Clamp(safePos.x, room.min.x + .25f, room.max.x - .25f);
+                float cz = Mathf.Clamp(safePos.z, room.min.z + .25f, room.max.z - .25f);
+                if (cx != safePos.x || cz != safePos.z)
+                {
+                    safePos.x = cx;
+                    safePos.z = cz;
+                    corrected = true;
+                }
+            }
+            var carBox = (shift && shift.ActiveJob is FirstSedanJob first && first.ChassisWalkProxy)
+                ? first.ChassisWalkProxy
+                : sedanFootprint;
+            if (carBox && carBox.enabled && carBox.gameObject.activeInHierarchy)
+            {
+                var b = carBox.bounds;
+                // Only eject if a dropped tool rolled underneath or inside the lower car body where the player cannot reach.
+                if (safePos.x > b.min.x + .06f && safePos.x < b.max.x - .06f &&
+                    safePos.z > b.min.z + .06f && safePos.z < b.max.z - .06f &&
+                    safePos.y < b.min.y + .55f)
+                {
+                    float dLeft = Mathf.Abs(safePos.x - b.min.x);
+                    float dRight = Mathf.Abs(b.max.x - safePos.x);
+                    float dFront = Mathf.Abs(b.max.z - safePos.z);
+                    float dBack = Mathf.Abs(safePos.z - b.min.z);
+                    float minD = Mathf.Min(Mathf.Min(dLeft, dRight), Mathf.Min(dFront, dBack));
+                    if (minD == dLeft) safePos.x = b.min.x - .22f;
+                    else if (minD == dRight) safePos.x = b.max.x + .22f;
+                    else if (minD == dFront) safePos.z = b.max.z + .22f;
+                    else safePos.z = b.min.z - .22f;
+                    safePos.y = Mathf.Max(safePos.y, FloorHeight + .14f);
+                    corrected = true;
+                }
+            }
+            return corrected;
+        }
 
         internal Vector3 WaistPosition(float height)
         {

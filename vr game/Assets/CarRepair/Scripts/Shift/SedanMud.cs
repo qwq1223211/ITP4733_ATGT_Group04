@@ -22,6 +22,8 @@ namespace CarRepair
         readonly List<Vector3>[] samples=new List<Vector3>[7];
         readonly List<bool>[] washed=new List<bool>[7];
         readonly int[] counts=new int[7];
+        readonly string[] zoneNamesEn=new string[7];
+        readonly string[] zoneNamesZh=new string[7];
         readonly Bounds volume;
         readonly Vector3 cell;
         readonly Texture3D texture;
@@ -99,13 +101,49 @@ namespace CarRepair
                 var baked=data.zones[zone];
                 samples[zone]=new List<Vector3>(baked.points.Length);
                 washed[zone]=new List<bool>(baked.points.Length);
+                Vector3 avgPos=Vector3.zero, avgOut=Vector3.zero;
                 for (int j=0;j<baked.points.Length;j++)
                 {
                     samples[zone].Add(frame.TransformPoint(baked.points[j]));
                     washed[zone].Add(false);
+                    avgPos+=baked.points[j];
+                    avgOut+=baked.outward[j];
                 }
+                if(baked.points.Length>0) { avgPos/=baked.points.Length; avgOut/=baked.points.Length; }
+                ClassifyZone(avgPos,avgOut,out zoneNamesEn[zone],out zoneNamesZh[zone]);
             }
         }
+
+        static void ClassifyZone(Vector3 localPos,Vector3 localOut,out string en,out string zh)
+        {
+            if (localOut.y > .55f)
+            {
+                if (localPos.z > .85f) { en="Hood"; zh="前盖"; return; }
+                if (localPos.z < -.90f) { en="Trunk"; zh="车尾盖"; return; }
+                en="Roof"; zh="车顶"; return;
+            }
+            if (localOut.z > .55f) { en="Front"; zh="车头"; return; }
+            if (localOut.z < -.55f) { en="Rear"; zh="车尾"; return; }
+            if (localOut.x < 0f) { en="Left side"; zh="左侧"; return; }
+            en="Right side"; zh="右侧";
+        }
+
+        internal string RemainingZonesSummary()
+        {
+            if (Clean) return "";
+            var list = new List<string>(3);
+            for (int face = 0; face < samples.Length; face++)
+            {
+                int needed = NeededFor(face);
+                if (counts[face] >= needed) continue;
+                string name = WorkshopLocale.Chinese ? zoneNamesZh[face] : zoneNamesEn[face];
+                if (!list.Contains(name)) list.Add(name);
+                if (list.Count >= 2) break;
+            }
+            return string.Join(WorkshopLocale.Chinese ? "、" : ", ", list);
+        }
+
+        int NeededFor(int face) => Mathf.Max(1, Mathf.CeilToInt(samples[face].Count * .45f));
 
         internal bool PaintContact(RaycastHit hit) => paint.Contains(hit.collider);
 
@@ -162,17 +200,23 @@ namespace CarRepair
             {
                 var targets = samples[face];
                 for (int i=0; i<targets.Count; i++)
-                    if (!washed[face][i] && (point-targets[i]).sqrMagnitude < radiusSquared*.85f)
+                    if (!washed[face][i] && (point-targets[i]).sqrMagnitude < radiusSquared*1.12f)
                     {
                         washed[face][i] = true;
                         counts[face]++;
                     }
-                int needed = Mathf.Max(1,Mathf.CeilToInt(targets.Count*.65f));
+                int needed = NeededFor(face);
                 covered += Mathf.Clamp01((float)counts[face]/needed);
                 if (counts[face]>=needed) completedFaces++;
             }
             Coverage = covered / samples.Length;
             Clean = completedFaces == samples.Length;
+            if (Clean)
+            {
+                // Flush any tiny unhit mud specks so the completed car gleams spotless.
+                for (int i = 0; i < surface.Length; i++) surface[i].clean = 255;
+                SyncTexture();
+            }
         }
 
         internal static byte RinseValue(Vector3 offset,float radiusSquared)

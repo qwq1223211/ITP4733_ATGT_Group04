@@ -8,17 +8,19 @@ namespace CarRepair
     {
         const int MenuLayer=30;
         public const int Mask=1<<MenuLayer;
-        internal static readonly Color32 Charcoal=new Color32(30,34,36,255);
-        internal static readonly Color32 Amber=new Color32(224,159,62,255);
-        internal static readonly Color32 Paper=new Color32(234,224,200,255);
-        internal static readonly Color32 InkDark=new Color32(38,33,26,255);
-        internal static readonly Color32 Rim=new Color32(68,64,58,255);
-        internal static readonly Color32 Inset=new Color32(24,27,28,255);
-        internal static readonly Color32 Muted=new Color32(192,180,154,255);
-        internal static readonly Color32 PrimaryHover=new Color32(206,139,50,255);
-        internal static readonly Color32 Hover=new Color32(104,83,55,255);
-        internal static readonly Color32 SecondaryDown=new Color32(110,94,72,255);
-        internal static readonly Color32 Down=new Color32(249,195,109,255);
+        internal static readonly Color32 Charcoal=new Color32(22,29,34,255);
+        internal static readonly Color32 Amber=new Color32(242,174,64,255);
+        internal static readonly Color32 Paper=new Color32(244,240,230,255);
+        internal static readonly Color32 InkDark=new Color32(24,28,30,255);
+        internal static readonly Color32 Rim=new Color32(45,58,64,255);
+        internal static readonly Color32 Inset=new Color32(16,22,26,255);
+        internal static readonly Color32 Muted=new Color32(164,186,188,255);
+        internal static readonly Color32 TealAccent=new Color32(72,198,184,255);
+        internal static readonly Color32 SuccessGreen=new Color32(102,222,146,255);
+        internal static readonly Color32 PrimaryHover=new Color32(252,194,88,255);
+        internal static readonly Color32 Hover=new Color32(62,92,102,255);
+        internal static readonly Color32 SecondaryDown=new Color32(78,108,116,255);
+        internal static readonly Color32 Down=new Color32(255,212,120,255);
         static readonly Dictionary<Color32,Material> inks=new Dictionary<Color32,Material>();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]

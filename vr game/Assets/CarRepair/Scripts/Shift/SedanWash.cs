@@ -10,6 +10,7 @@ namespace CarRepair
     {
         static readonly Color Deep = new Color32(34,51,55,255);
         static readonly Color Brass = new Color32(176,136,68,255);
+        static readonly Color ProGold = new Color32(252,208,78,255);
         static readonly Color Aqua = new Color32(58,179,165,255);
         static readonly Color Light = new Color32(200,212,208,255);
         static readonly Quaternion ParkedRotation = Quaternion.Euler(0,-90,-9);
@@ -21,15 +22,28 @@ namespace CarRepair
         MeshRenderer cartCounterRenderer;
         SedanMud mud;
         Transform rack, handleTail, feed, sprayTrigger;
+        Renderer nozzleRing;
         WorkshopGrab gun;
         LineRenderer jet, hose;
         ParticleSystem mist;
         Material water,mistMaterial;
         AudioSource spraySound;
         AudioClip hiss;
-        TextMeshPro label, hoodSign;
-        float nextRinse;
+        TextMeshPro label, hoodSign, gunMeter;
+        float nextRinse, nextHaptic;
         bool available = true;
+        bool turboWash;
+
+        internal void ApplyUpgrades(ShiftRun run)
+        {
+            turboWash = run != null && run.HasUpgrade(ToolUpgrade.TurboWash);
+            if (nozzleRing) nozzleRing.sharedMaterial = turboWash ? WorkshopToolModels.TitaniumGold : WorkshopToolModels.MachinedBrass;
+            if (jet)
+            {
+                jet.startColor = turboWash ? new Color(.62f, .96f, 1f, .96f) : new Color(.84f, .94f, 1f, .9f);
+                jet.endColor = turboWash ? new Color(.45f, .88f, 1f, .68f) : new Color(.71f, .87f, .96f, .54f);
+            }
+        }
         Bounds chassis;
         readonly Vector3[] corners = new Vector3[4];
         readonly Vector3[] hosePath = new Vector3[9];
@@ -77,7 +91,7 @@ namespace CarRepair
             corners[1]=new Vector3(max.x,.035f,min.z);
             corners[2]=new Vector3(max.x,.035f,max.z);
             corners[3]=new Vector3(min.x,.035f,max.z);
-            MakeRack();
+            MakeRack(car);
             MakeGun();
             MakeSpray();
             DrawHose();
@@ -116,11 +130,17 @@ namespace CarRepair
             return line;
         }
 
-        void MakeRack()
+        void MakeRack(AshfordServiceCar car)
         {
             rack=Anchor(transform,"Wash station",Vector3.zero);
-            rack.position=new Vector3(4.18f,1.05f,-5.01f);
-            rack.rotation=Quaternion.Euler(0,105f,0);
+            // Place the wash rack right beside the front-left of the car facing the arrival spot,
+            // mirroring the parts cart so both primary stations are within 2 steps of the engine bay.
+            Vector3 rackPos=car.Point(new Vector3(-1.82f,1.05f,2.38f));
+            Vector3 toArrival=Vector3.ProjectOnPlane(car.Point(new Vector3(-.12f,1.05f,3.75f))-rackPos,Vector3.up);
+            rack.position=rackPos;
+            rack.rotation=toArrival.sqrMagnitude>.01f
+                ? Quaternion.LookRotation(toArrival.normalized,Vector3.up)
+                : Quaternion.Euler(0,105f,0);
             Detail(rack,"Enamel backplate",Vector3.zero,new Vector3(.88f,.54f,.038f),Deep);
             foreach(float side in new[]{-.33f,.33f})
             {
@@ -129,13 +149,15 @@ namespace CarRepair
             }
             Detail(rack,"Reel side stripe",new Vector3(-.37f,0,.025f),new Vector3(.025f,.46f,.012f),Aqua);
             var middle=new Vector3(-.17f,.015f,.04f);
-            Tube(rack,"Reel hub",middle,middle+Vector3.forward*.17f,.22f,Deep);
+            Tube(rack,"Reel hub",middle,middle+Vector3.forward*.17f,.22f,Deep).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.DarkGunmetal;
             for (int i=0;i<2;i++)
             {
                 var axle=middle+Vector3.forward*(i*.17f);
-                Tube(rack,"Reel flange",axle,axle+Vector3.forward*.012f,.32f,Aqua);
+                Tube(rack,"Reel flange",axle,axle+Vector3.forward*.012f,.32f,Aqua).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
             }
-            var coil=Line(rack,"Wound pressure hose",WorkshopProps.Finish(Deep),.017f,false);
+            var swivel=Tube(rack,"Rotary brass union",middle+Vector3.forward*.17f,middle+Vector3.forward*.215f,.068f,Brass);
+            swivel.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.MachinedBrass;
+            var coil=Line(rack,"Wound pressure hose",WorkshopToolModels.MatteRubber,.017f,false);
             coil.positionCount=145;
             for (int i=0;i<coil.positionCount;i++)
             {
@@ -146,12 +168,12 @@ namespace CarRepair
             feed=Anchor(rack,"Hose guide",middle+new Vector3(-.125f,-.08f,.18f));
             Hook=Anchor(rack,"Spray gun hook",new Vector3(.18f,-.005f,.195f));
             for (int i=0;i<2;i++)
-                Detail(rack,"Cradle fork",new Vector3(.16f+i*.06f,-.045f,.112f),new Vector3(.019f,.034f,.17f),Light);
+                Detail(rack,"Cradle fork",new Vector3(.16f+i*.06f,-.045f,.112f),new Vector3(.019f,.034f,.17f),Light).GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.ChromeSteel;
             label=WorkshopProps.Label(rack,WorkshopLocale.Tr("WASH","清洗"),new Vector3(.18f,.18f,.028f),.039f);
             WorkshopLocale.Apply(label);
             label.transform.localRotation=Quaternion.Euler(0,180,0);
             Detail(rack,"Hood service enamel placard",new Vector3(0,.335f,.006f),new Vector3(.83f,.127f,.036f),Deep);
-            var next=WorkshopProps.Label(rack,WorkshopLocale.Tr("OPEN HOOD: DRIVER DOOR","打开前盖：先到驾驶门"),new Vector3(.018f,.335f,.026f),.043f);
+            var next=WorkshopProps.Label(rack,WorkshopLocale.Tr("OPEN HOOD: LIFT FRONT EDGE","打开前盖：直接抬起前缘"),new Vector3(.018f,.335f,.026f),.043f);
             next.transform.localRotation=label.transform.localRotation;
             next.color=new Color32(158,228,213,255);
             WorkshopLocale.Apply(next);
@@ -166,19 +188,16 @@ namespace CarRepair
             var grip=item.AddComponent<BoxCollider>();
             grip.size=new Vector3(.085f,.135f,.10f);
             var frame=item.transform;
-            var handle=Detail(frame,"Rubber palm grip",Vector3.zero,new Vector3(.037f,.099f,.051f),Deep);
-            handle.transform.localRotation=Quaternion.Euler(-12,0,0);
-            Tube(frame,"Teal washer housing",new Vector3(0,.056f,-.039f),new Vector3(0,.056f,.100f),.046f,Aqua);
-            Tube(frame,"Pressure union",new Vector3(0,.056f,.077f),new Vector3(0,.056f,.110f),.038f,Brass);
-            sprayTrigger=Detail(frame,"Trigger",TriggerRest,new Vector3(.014f,.034f,.014f),Brass).transform;
-            Tube(frame,"Guard",new Vector3(0,-.024f,.012f),new Vector3(0,-.024f,.074f),.012f,Deep);
-            Tube(frame,"Guard upright",new Vector3(0,-.024f,.074f),new Vector3(0,.042f,.085f),.012f,Deep);
-            Tube(frame,"Barrel",new Vector3(0,.057f,.09f),new Vector3(0,.057f,.265f),.020f,Light);
-            Tube(frame,"Fan nozzle",new Vector3(0,.057f,.253f),new Vector3(0,.057f,.285f),.034f,Brass);
+            WorkshopToolModels.BuildWashGunVisuals(frame,true,out sprayTrigger,out nozzleRing,out handleTail);
             Nozzle=Anchor(frame,"Jet origin",new Vector3(0,.057f,.289f));
-            handleTail=Tube(frame,"Hose coupling",new Vector3(0,-.049f,-.012f),new Vector3(0,-.069f,-.016f),.029f,Brass);
-            PackFixedMeshes(frame,sprayTrigger);
-            gun=WorkshopProps.Grab(item,ReturnGun);
+            gunMeter=WorkshopProps.Label(frame,"",new Vector3(0,.108f,.032f),.018f);
+            gunMeter.transform.localRotation=Quaternion.Euler(18f,0,0);
+            gunMeter.color=new Color32(158,228,213,255);
+            gunMeter.enabled=false;
+            WorkshopLocale.Apply(gunMeter);
+            PackFixedMeshes(frame,sprayTrigger,nozzleRing ? nozzleRing.transform : null);
+            gun=WorkshopProps.Grab(item,ReleaseGun);
+            gun.ReturnHome=ReturnGun;
             gun.attachTransform=Anchor(frame,"Gun grip",Vector3.zero);
             gun.SprayGrip=Anchor(frame,"Glove grip on the wash handle",new Vector3(0,-.009f,.004f));
             gun.colliders.Clear();
@@ -187,18 +206,19 @@ namespace CarRepair
             gun.useDynamicAttach=false;
             WorkshopToolContact.InstallSprayer(gun,shop.Player);
             ReturnGun(gun);
-            hose=Line(rack,"Working hose",WorkshopProps.Finish(Deep),.013f,true);
+            hose=Line(rack,"Working hose",WorkshopToolModels.MatteRubber,.013f,true);
         }
 
-        void PackFixedMeshes(Transform parent,Transform moving=null)
+        void PackFixedMeshes(Transform parent,Transform moving=null,Transform dynamicTint=null)
         {
             // This station is generated at runtime. Combine only its fixed colour
             // groups; the trigger, hose, labels, XRI handles and colliders stay separate.
             var groups=new Dictionary<Material,List<MeshRenderer>>();
             foreach(var renderer in parent.GetComponentsInChildren<MeshRenderer>(true))
             {
-                if(renderer.transform==label.transform || renderer.transform==hoodSign.transform) continue;
-                if(renderer.transform==moving || !renderer.TryGetComponent<MeshFilter>(out var filter) ||
+                if(renderer.transform==label.transform || renderer.transform==hoodSign.transform ||
+                    (gunMeter && renderer.transform==gunMeter.transform)) continue;
+                if(renderer.transform==moving || renderer.transform==dynamicTint || !renderer.TryGetComponent<MeshFilter>(out var filter) ||
                     !filter.sharedMesh || !filter.sharedMesh.isReadable || filter.sharedMesh.subMeshCount!=1) continue;
                 var material=renderer.sharedMaterial;
                 if(!material) continue;
@@ -226,6 +246,17 @@ namespace CarRepair
         }
 
         void ReturnGun(WorkshopGrab item) => item.Dock(Hook,Vector3.zero,ParkedRotation);
+
+        void ReleaseGun(WorkshopGrab item)
+        {
+            if (shop && shop.Player && shop.Player.NaturalDropTools &&
+                Vector3.Distance(item.transform.position, Hook.position) > .26f)
+            {
+                item.DropFreely(shop.Player);
+                return;
+            }
+            ReturnGun(item);
+        }
 
         void MakeSpray()
         {
@@ -282,12 +313,43 @@ namespace CarRepair
             if(!shop.Paused) mud.DryPaint(Time.deltaTime);
             if(!available) return;
             if(!shop.Paused) mud.UpdateRunoff(Time.deltaTime);
-            if (!GunHeld && gun.transform.parent!=Hook) ReturnGun(gun);
+            if (!GunHeld && !gun.Dropped && !gun.Pulling && gun.transform.parent!=Hook) ReturnGun(gun);
+            if (gun.Dropped && feed)
+            {
+                Vector3 span = gun.transform.position - feed.position;
+                if (span.magnitude > 4.45f)
+                {
+                    Vector3 clamped = feed.position + span.normalized * 4.45f;
+                    clamped.y = Mathf.Max(clamped.y, shop.Player.FloorHeight + .04f);
+                    gun.transform.position = clamped;
+                    var rb = gun.GetComponent<Rigidbody>();
+                    if (rb && !rb.isKinematic) rb.velocity *= .35f;
+                }
+            }
             DrawHose();
-            label.enabled=!GunHeld && !Clean;
-            string washName=WorkshopLocale.Tr("WASH","清洗");
+            int pct=Mathf.Clamp(Mathf.RoundToInt(WashCoverage*100f),0,99);
+            label.enabled=!GunHeld || Clean;
+            string washName=Clean
+                ? WorkshopLocale.Tr("CLEAN ✓","已洗净 ✓")
+                : pct>0 ? WorkshopLocale.Tr($"WASH {pct}%",$"清洗 {pct}%") : WorkshopLocale.Tr("WASH","清洗");
             if(label.text!=washName) label.text=washName;
-            string hoodName=WorkshopLocale.Tr("OPEN HOOD: DRIVER DOOR","打开前盖：先到驾驶门");
+            label.color=Clean ? new Color32(126,232,164,255) : Color.white;
+            if(gunMeter)
+            {
+                gunMeter.enabled=GunHeld && !shop.Paused && !shop.PanelOpen;
+                if(gunMeter.enabled)
+                {
+                    string rem=mud.RemainingZonesSummary();
+                    string meterText=Clean
+                        ? WorkshopLocale.Tr("CAR CLEAN ✓","车身已洗净 ✓")
+                        : string.IsNullOrEmpty(rem)
+                            ? WorkshopLocale.Tr($"WASH {pct}%",$"清洗 {pct}%")
+                            : WorkshopLocale.Tr($"{pct}%  ·  {rem}",$"{pct}% · 还差:{rem}");
+                    if(gunMeter.text!=meterText) gunMeter.text=meterText;
+                    gunMeter.color=Clean ? new Color32(126,232,164,255) : new Color32(255,212,112,255);
+                }
+            }
+            string hoodName=WorkshopLocale.Tr("OPEN HOOD: LIFT FRONT EDGE","打开前盖：直接抬起前缘");
             if(hoodSign.text!=hoodName) hoodSign.text=hoodName;
             var hand=GunHeld ? gun.firstInteractorSelecting as WorkshopHandInteractor : null;
             bool triggerHeld=hand && hand.TriggerHeld;
@@ -302,11 +364,17 @@ namespace CarRepair
             bool hit=TraceSpray(ray,out var contact);
             float reach=hit ? contact.distance : SprayRange;
             jet.enabled=true;
-            jet.startWidth=.016f;
-            jet.endWidth=.024f+.065f*reach;
+            jet.startWidth=turboWash ? .022f : .016f;
+            jet.endWidth=(turboWash ? .034f : .024f)+(turboWash ? .085f : .065f)*reach;
             jet.SetPosition(0,ray.origin);
             jet.SetPosition(1,ray.GetPoint(reach));
-            if (!spraySound.isPlaying) spraySound.Play();
+            if (WorkshopAtmosphere.SoundEnabled && !spraySound.isPlaying) { spraySound.pitch=turboWash ? 1.16f : 1f; spraySound.Play(); }
+            else if (!WorkshopAtmosphere.SoundEnabled && spraySound.isPlaying) spraySound.Stop();
+            if (Time.unscaledTime>=nextHaptic)
+            {
+                nextHaptic=Time.unscaledTime+.07f;
+                hand.Pulse(hit && mud.PaintContact(contact) ? (turboWash ? .15f : .11f) : .04f,.035f);
+            }
             if (!hit)
             {
                 if (mist.isPlaying) mist.Stop();
@@ -315,8 +383,9 @@ namespace CarRepair
             mist.transform.SetPositionAndRotation(contact.point+contact.normal*.015f,Quaternion.LookRotation(contact.normal));
             if (!mist.isPlaying) mist.Play();
             if (Time.unscaledTime<nextRinse) return;
-            nextRinse=Time.unscaledTime+.048f;
-            if (mud.PaintContact(contact)) mud.Rinse(contact,Mathf.Clamp(.225f+.095f*reach,.225f,.52f));
+            nextRinse=Time.unscaledTime+(turboWash ? .028f : .048f);
+            float rinseRadius=turboWash ? Mathf.Clamp(.30f+.12f*reach,.30f,.68f) : Mathf.Clamp(.225f+.095f*reach,.225f,.52f);
+            if (mud.PaintContact(contact)) mud.Rinse(contact,rinseRadius);
         }
 
         void StopSpray()

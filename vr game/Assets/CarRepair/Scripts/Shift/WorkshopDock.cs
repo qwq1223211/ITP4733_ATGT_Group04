@@ -13,6 +13,8 @@ namespace CarRepair
         WorkshopShift shift;
         Transform root;
         Transform benchOptics;
+        GameObject goalCard, goalBar;
+        TextMeshPro goalText;
         Transform[] icons=new Transform[2];
         TextMeshPro[] legends=new TextMeshPro[2];
         GameObject[] keys=new GameObject[2], lamps=new GameObject[3];
@@ -42,6 +44,15 @@ namespace CarRepair
             root=WorkshopProps.Node(owner.transform,"Service cart controls",Vector3.zero).transform;
             Solid(root,"Switch housing",new Vector3(0,0,.015f),new Vector3(.285f,.127f,.030f),Iron);
             Solid(root,"Hinged foot",new Vector3(0,-.074f,.040f),new Vector3(.16f,.026f,.068f),Iron);
+            goalCard=Solid(root,"Live goal card",new Vector3(0,.104f,.015f),new Vector3(.38f,.064f,.020f),WorkshopMenuStyle.Inset);
+            goalBar=Solid(root,"Live goal accent",new Vector3(0,.134f,.004f),new Vector3(.38f,.006f,.004f),WorkshopMenuStyle.TealAccent);
+            goalText=WorkshopProps.Label(root,"",new Vector3(0,.101f,-.004f),.013f);
+            goalText.rectTransform.sizeDelta=new Vector2(.35f/goalText.transform.localScale.x,.052f/goalText.transform.localScale.y);
+            goalText.alignment=TextAlignmentOptions.Center;
+            goalText.enableWordWrapping=true;
+            goalText.overflowMode=TextOverflowModes.Truncate;
+            goalText.color=Paper;
+            WorkshopLocale.Apply(goalText);
             for(int i=0;i<3;i++) lamps[i]=Solid(root,"Completed vehicle "+(i+1),new Vector3(-.026f+i*.026f,.052f,-.003f),new Vector3(.017f,.004f,.003f),Iron);
             for(int i=0;i<2;i++)
             {
@@ -83,6 +94,7 @@ namespace CarRepair
             string zh=name switch
             {
                 "Returning sedan"=>"返修轿车", "Next vehicle"=>"下一辆车", "Vehicles"=>"车辆",
+                "Tool shop"=>"工具商店", "Work orders"=>"工单中心", "Accept work order"=>"签收工单",
                 "Hand over"=>"交车", "Return to car"=>"回到车旁", "Other fender"=>"车身另一侧",
                 "To bench"=>"工作台", "To cabin"=>"车厢", "To lift"=>"升降机", "To car"=>"车旁",
                 "To wheel"=>"后轮", "Show me"=>"显示下一步", "Stations"=>"工位", _=>name
@@ -159,13 +171,14 @@ namespace CarRepair
             benchOptics.gameObject.SetActive(visible && shift.Station==ServiceStation.Bench && shift.ActiveJob &&
                 shift.ActiveJob.ShowBenchInspection && shift.ActiveJob.InspectTarget);
             if(!visible) return;
+            RefreshGoalBanner();
             keys[0].SetActive(shift.View==WorkshopShift.Page.Receipt || !(shift.ActiveJob is FirstSedanJob) || shift.Run.Verified);
-            for(int i=0;i<3;i++) lamps[i].GetComponent<Renderer>().sharedMaterial=WorkshopProps.Finish(shift.Run.HasDelivered(i)?Paper:Iron);
+            for(int i=0;i<3;i++) lamps[i].GetComponent<Renderer>().sharedMaterial=WorkshopProps.Finish(shift.Run.HasDelivered(i)?WorkshopMenuStyle.SuccessGreen:Iron);
             if(shift.View==WorkshopShift.Page.Receipt)
             {
-                if(shift.Run.ShiftComplete) Set(0,"Returning sedan","route",()=>shift.BeginJob(3));
-                else Set(0,"Next vehicle","route",()=>shift.BeginJob(shift.LastJob+1));
-                Set(1,"Vehicles","more",()=>shift.Open(WorkshopShift.Page.Tickets));
+                if(shift.Run.ShiftComplete) Set(0,"Tool shop","more",()=>shift.Open(WorkshopShift.Page.Shop));
+                else Set(0,"Next vehicle","route",()=>shift.BeginJob(shift.Run.NextRecommendedJob,shift.Run.NextRecommendedJob==0));
+                Set(1,"Work orders","more",()=>shift.Open(WorkshopShift.Page.Intake));
             }
             else
             {
@@ -185,6 +198,25 @@ namespace CarRepair
                 Set(1,"Stations","more",()=>shift.Open(WorkshopShift.Page.Stations));
             }
         }
+        public void RefreshGoalBanner()
+        {
+            if(!goalCard || !goalText) return;
+            bool show=shift && shift.ActiveJob && shift.View==WorkshopShift.Page.Work;
+            goalCard.SetActive(show);
+            goalBar.SetActive(show);
+            goalText.gameObject.SetActive(show);
+            if(!show) return;
+            bool ready=shift.Run.Verified;
+            goalBar.GetComponent<Renderer>().sharedMaterial=WorkshopProps.Finish(ready ? WorkshopMenuStyle.SuccessGreen : WorkshopMenuStyle.TealAccent);
+            goalText.color=ready ? WorkshopMenuStyle.SuccessGreen : Paper;
+            string summary=shift.ActiveJob is FirstSedanJob first
+                ? first.NextGoalSummary()
+                : ready
+                    ? WorkshopLocale.Tr("✓ ALL DONE — Press HAND OVER below","✓ 全部完成 — 点击下方「交车」结账")
+                    : WorkshopMenuText.Display(shift.Objective);
+            if(goalText.text!=summary) goalText.text=summary;
+        }
+
         public void Park(Vector3 floor,Vector3 forward)
         {
             var head=shift.Player.Head;

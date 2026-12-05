@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
@@ -51,14 +52,37 @@ namespace CarRepair
             new Probe(0,.057f,.260f,.019f),new Probe(0,.057f,.279f,.019f)
         };
         const float Skin=.0015f;
+        static readonly HashSet<WorkshopToolContact> active = new HashSet<WorkshopToolContact>();
         readonly RaycastHit[] hits=new RaycastHit[24];
         readonly Collider[] neighbours=new Collider[32];
         SphereCollider penetrationProbe;
         Probe[] probes;
         float contactReach=.21f;
         Pose last;
-        float nextPulse, lastPhysicalBlock=float.NegativeInfinity;
+        Vector3 lastBlockedNormal;
+        float nextPulse, stuckTime, lastPhysicalBlock=float.NegativeInfinity;
+        XRGrabInteractable ownerGrab;
         internal bool RecentPhysicalContact => Time.unscaledTime-lastPhysicalBlock<.14f;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetActive() => active.Clear();
+        void OnEnable() => active.Add(this);
+        void OnDisable() => active.Remove(this);
+
+        internal static void OnRigRotated(Vector3 pivot, float yawDegrees)
+        {
+            var delta = Quaternion.AngleAxis(yawDegrees, Vector3.up);
+            foreach (var item in active)
+            {
+                if (!item || !item.ownerGrab || !item.ownerGrab.isSelected) continue;
+                item.last.position = pivot + delta * (item.last.position - pivot);
+                item.last.rotation = delta * item.last.rotation;
+                item.stuckTime = 0f;
+                if (Mathf.Abs(yawDegrees) >= 15f) item.ReleaseLocalSeat();
+                // Keep the physical transform synced with the rotated frame so sprayers sweep cleanly.
+                item.ownerGrab.transform.SetPositionAndRotation(item.last.position, item.last.rotation);
+            }
+        }
         WorkshopPlayer player;
         Transform localRequest,localHead;
         int localFrame=-10;
@@ -107,6 +131,7 @@ namespace CarRepair
             grab.addDefaultGrabTransformers=false;
             var native=grab.gameObject.AddComponent<XRGeneralGrabTransformer>();
             var contact=grab.gameObject.AddComponent<WorkshopToolContact>();
+            contact.ownerGrab=grab;
             contact.player=player;
             contact.probes=shape;
             if (shape==sprayer)
@@ -124,8 +149,11 @@ namespace CarRepair
 
         public override void OnGrab(XRGrabInteractable grab)
         {
+            ownerGrab=grab;
             last=new Pose(grab.transform.position,grab.transform.rotation);
             nextPulse=0;
+            stuckTime=0;
+            lastBlockedNormal=Vector3.zero;
             lastPhysicalBlock=float.NegativeInfinity;
             ReleaseLocalSeat();
         }
@@ -165,16 +193,43 @@ namespace CarRepair
                 if (blocked)
                 {
                     lastPhysicalBlock=Time.unscaledTime;
+                    if (normal.sqrMagnitude>.01f) lastBlockedNormal=normal;
                     // Slide along the struck panel while the controller moves laterally over its edge.
                     Vector3 along=Vector3.ProjectOnPlane(desired.position-last.position,normal);
                     if (along.sqrMagnitude>Skin*Skin)
                         Advance(ref last,new Pose(last.position+along,last.rotation),out _);
+                    // Allow pure wrist rotation when clear so twisting near a panel does not lock the tool.
+                    if (Quaternion.Angle(last.rotation,desired.rotation)>.25f)
+                        Advance(ref last,new Pose(last.position,desired.rotation),out _);
+
+                    // Anti-stuck escape: if a thin panel/lip wedges a held tool while the real hand has
+                    // pulled away into clear open space visible from the headset, recover smoothly instead
+                    // of trapping the tool forever. Real pushes through solid benches/doors stay blocked
+                    // because the head-to-hand line crosses the WorkshopToolSurface.
+                    float gap=Vector3.Distance(last.position,desired.position);
+                    if (gap>.24f)
+                    {
+                        stuckTime+=Time.unscaledDeltaTime;
+                        bool pullingAway=lastBlockedNormal.sqrMagnitude>.01f &&
+                            Vector3.Dot(desired.position-last.position,lastBlockedNormal)>.08f;
+                        if ((pullingAway && stuckTime>=.14f) || stuckTime>=.28f)
+                        {
+                            if (IsDesiredSafeOpenSpace(desired))
+                            {
+                                last=desired;
+                                stuckTime=0f;
+                            }
+                        }
+                    }
+                    else stuckTime=0f;
+
                     if (Time.unscaledTime>=nextPulse)
                     {
                         player.Pulse(grab.firstInteractorSelecting.transform,.13f,.024f);
                         nextPulse=Time.unscaledTime+.30f;
                     }
                 }
+                else stuckTime=0f;
                 targetPose=last;
             }
             finally { Physics.queriesHitBackfaces=previous; }
@@ -274,6 +329,28 @@ namespace CarRepair
 
         int SeatObstacles(Vector3 center) => Physics.OverlapSphereNonAlloc(center,.25f,neighbours,
             WorkshopToolSurface.Mask,QueryTriggerInteraction.Collide);
+
+        bool IsDesiredSafeOpenSpace(Pose desired)
+        {
+            if (!player || !player.Head) return false;
+            // Ensure the player's actual hand target is not buried inside any workshop surface.
+            int nearCount = Physics.OverlapSphereNonAlloc(desired.position, contactReach, neighbours,
+                WorkshopToolSurface.Mask, QueryTriggerInteraction.Collide);
+            if (nearCount > 0 && !PoseClear(desired, nearCount)) return false;
+            // Ensure unobstructed line-of-sight from the player's head to the desired hand pose,
+            // so intentional pushes through a tabletop, hood, or car door remain physically stopped.
+            Vector3 eye = player.Head.position;
+            Vector3 delta = desired.position - eye;
+            float dist = delta.magnitude;
+            if (dist > .04f)
+            {
+                int hitCount = Physics.RaycastNonAlloc(eye, delta / dist, hits, dist,
+                    WorkshopToolSurface.Mask, QueryTriggerInteraction.Collide);
+                for (int i = 0; i < hitCount; i++)
+                    if (WorkshopToolSurface.Contains(hits[i].collider)) return false;
+            }
+            return true;
+        }
 
         bool PoseClear(Pose pose,int count)
         {

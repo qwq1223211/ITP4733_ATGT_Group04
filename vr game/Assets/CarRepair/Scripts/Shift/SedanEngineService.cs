@@ -7,9 +7,9 @@ namespace CarRepair
     {
         enum Part { None, Nut, ClipA, ClipB, Used, Spare, Lid, Plug, Cooling, LampRetainer, UsedLamp, SpareLamp }
         enum LampStep { ReleaseRetainer, RemoveCarrier, FitCarrier, SecureRetainer, Connect, Lit }
-        const float ExtractLift=.065f, CarrierFitRadius=.06f, PlugFitRadius=.05f,
-            FilterFitLateral=.07f, FilterFitBelow=-.03f, FilterFitAbove=.09f,
-            FilterDepositRadius=.16f, LampDepositRadius=.10f, DepositAbove=.30f;
+        const float ExtractLift=.065f, CarrierFitRadius=.075f, PlugFitRadius=.065f,
+            FilterFitLateral=.085f, FilterFitBelow=-.035f, FilterFitAbove=.095f,
+            FilterDepositRadius=.16f, LampDepositRadius=.11f, DepositAbove=.30f;
         sealed class Hand
         {
             internal WorkshopHandInteractor Input;
@@ -197,6 +197,7 @@ namespace CarRepair
             ResetInput();
             cooling.Begin();
             cooling.Resume();
+            bay.SetSteam(!cooling.Complete && cooling.Step=="Drain");
             shop.Player.PlaceFirstRatchet(bay.ToolTray);
             Refresh();
         }
@@ -205,6 +206,7 @@ namespace CarRepair
         {
             if(!IsOpen) return;
             ResetInput();
+            bay.SetSteam(false);
             bay.SetAvailable(false);
             IsOpen=false;
         }
@@ -296,13 +298,14 @@ namespace CarRepair
                 if(!toggleCarryAtStart) BeginCarry(h,p,near,grab);
                 return;
             }
-            if(p==Part.ClipA) clipA=true;
-            else if(p==Part.ClipB) clipB=true;
+            if(p==Part.ClipA) { clipA=true; WorkshopAtmosphere.PlayRatchetClick(); }
+            else if(p==Part.ClipB) { clipB=true; WorkshopAtmosphere.PlayRatchetClick(); }
             else if(p==Part.Lid && cleanInserted)
             {
                 FilterFitted=true;
                 filterFittedUntil=Time.unscaledTime+5f;
                 clipA=clipB=false;
+                WorkshopAtmosphere.CelebrateStep(bay.Seat.position);
             }
             h.Input.Pulse(.23f,.045f);
             if(p==Part.Lid) sound?.PlaySocketIn(); else sound?.PlayGrab();
@@ -354,8 +357,9 @@ namespace CarRepair
                 float sweep=aligned ? (loosen?-1f:1f)*(back?-RatchetStroke.ReturnAngle:RatchetStroke.DriveAngle) : 0;
                 feedback.Show(bay.SeatedTool,tip,shop.Player.Head,RatchetCue,sweep,sweepAxis:up,showLabel:false);
             }
-            if(wristStroke.Returned) sound?.PlayRelease();
+            if(wristStroke.Returned) { sound?.PlayRelease(); WorkshopAtmosphere.PlayRatchetClick(); }
             if(!drive) return;
+            WorkshopAtmosphere.PlayRatchetClick();
             if(part==Part.Cooling)
             {
                 bool isShield=cooling.IsShieldNut(fitting);
@@ -373,8 +377,8 @@ namespace CarRepair
             }
             else
             {
-                detents=Mathf.Min(2,detents+1);
-                if(ShieldTight) ReleaseTool();
+                detents=Mathf.Min(2,detents+(shop.Run.HasUpgrade(ToolUpgrade.SpeedRatchet) ? 2 : 1));
+                if(ShieldTight) { ReleaseTool(); WorkshopAtmosphere.CelebrateStep(bay.Nut.position); }
             }
             sound?.PlaySocketIn();
             h.Input.Pulse(.36f,.055f);
@@ -441,7 +445,11 @@ namespace CarRepair
                     Vector3 rail=carried==Part.Used
                         ? carryOrigin+bay.Car.Frame.TransformVector(new Vector3(0,lift,lift*(.014f/.190f)))
                         : carryOrigin+railUp*lift;
-                    if(lift>=ExtractLift-.0005f) { extracted=true; gripOffset+=rail-want; h.Input.Pulse(.18f,.03f); }
+                    if(lift>=ExtractLift-.0005f)
+                    {
+                        extracted=true; gripOffset+=rail-want; h.Input.Pulse(.18f,.03f);
+                        if(carried==Part.Used) bay.PuffDust(bay.Seat.position);
+                    }
                     want=rail;
                 }
                 else carriedPiece.rotation=h.Input.transform.rotation*carryGrip;
@@ -455,17 +463,17 @@ namespace CarRepair
             {
                 var delta=bay.Car.Frame.InverseTransformVector(want-bay.Seat.position);
                 float lateral=new Vector2(delta.x,delta.z).sqrMagnitude;
-                if(delta.y>=.03f && delta.y<=.30f && lateral<.10f*.10f)
+                if(delta.y>=-.015f && delta.y<=.32f && lateral<.12f*.12f)
                     filterApproachedSeat=true;
-                else if(delta.y<-.05f || lateral>.16f*.16f)
+                else if(delta.y<-.06f || lateral>.18f*.18f)
                     filterApproachedSeat=false;
             }
             if(carried==Part.SpareLamp)
             {
                 var delta=bay.Car.Frame.InverseTransformVector(want-bay.LampSeat.position);
-                if(delta.y>=.03f && delta.y<=.25f && new Vector2(delta.x,delta.z).sqrMagnitude<.08f*.08f)
+                if(delta.y>=-.015f && delta.y<=.28f && new Vector2(delta.x,delta.z).sqrMagnitude<.095f*.095f)
                     lampApproachedSeat=true;
-                else if(delta.y<-.04f || new Vector2(delta.x,delta.z).sqrMagnitude>.13f*.13f)
+                else if(delta.y<-.05f || new Vector2(delta.x,delta.z).sqrMagnitude>.15f*.15f)
                     lampApproachedSeat=false;
                 bay.ShowLampFit(lampApproachedSeat && delta.sqrMagnitude<CarrierFitRadius*CarrierFitRadius);
             }
@@ -497,6 +505,7 @@ namespace CarRepair
             }
             else if(released && carried==Part.SpareLamp)
             {
+                shop.RecordInstallAttempt();
                 done=lampApproachedSeat && Vector3.Distance(carriedPiece.position,bay.LampSeat.position)<CarrierFitRadius;
                 if(done)
                 {
@@ -525,6 +534,7 @@ namespace CarRepair
                     lampStep=LampStep.Lit;
                     lampRestoredUntil=Time.unscaledTime+4f;
                     bay.MovePlug(target.position,true,false);
+                    WorkshopAtmosphere.CelebrateStep(bay.Socket.position);
                 }
             }
             if(!done) {
@@ -643,17 +653,17 @@ namespace CarRepair
             {
                 if(!FilterFitted)
                 {
-                    if(!clipA) Test(Part.ClipA,bay.Clips[0].position,.036f);
-                    if(!clipB) Test(Part.ClipB,bay.Clips[1].position,.036f);
-                    if(clipA && clipB && !dirtyRemoved) Test(Part.Used,bay.Dirty.position,.060f);
-                    if(dirtyRemoved && !cleanInserted) Test(Part.Spare,bay.Spare.position,.055f);
-                    if(cleanInserted) Test(Part.Lid,Point("Airbox lid").position,.065f);
+                    if(!clipA) Test(Part.ClipA,bay.Clips[0].position,.048f);
+                    if(!clipB) Test(Part.ClipB,bay.Clips[1].position,.048f);
+                    if(clipA && clipB && !dirtyRemoved) Test(Part.Used,bay.Dirty.position,.068f);
+                    if(dirtyRemoved && !cleanInserted) Test(Part.Spare,bay.Spare.position,.064f);
+                    if(cleanInserted) Test(Part.Lid,Point("Airbox lid").position,.072f);
                 }
-                if(lampStep==LampStep.RemoveCarrier) Test(Part.UsedLamp,bay.UsedLamp.position,.037f);
-                if(lampStep==LampStep.FitCarrier) Test(Part.SpareLamp,bay.SpareLamp.position,.040f);
-                if(lampStep==LampStep.Connect) Test(Part.Plug,bay.Plug.position,.039f);
+                if(lampStep==LampStep.RemoveCarrier) Test(Part.UsedLamp,bay.UsedLamp.position,.048f);
+                if(lampStep==LampStep.FitCarrier) Test(Part.SpareLamp,bay.SpareLamp.position,.050f);
+                if(lampStep==LampStep.Connect) Test(Part.Plug,bay.Plug.position,.050f);
                 for(int index=-1;index<cooling.FittingCount;index++)
-                    if(cooling.Available(index,false)) Test(Part.Cooling,cooling.Contact(index),.052f,index);
+                    if(cooling.Available(index,false)) Test(Part.Cooling,cooling.Contact(index),.066f,index);
             }
             impact=point; near=isNear; fitting=bestFitting;
             return best;
@@ -699,6 +709,8 @@ namespace CarRepair
         {
             if(IsOpen && bay.Frame && shop && shop.Player) Close();
         }
+
+        internal void ApplyUpgrades(ShiftRun run) => bay?.ApplyUpgrades(run);
 
         void OnDestroy()
         {

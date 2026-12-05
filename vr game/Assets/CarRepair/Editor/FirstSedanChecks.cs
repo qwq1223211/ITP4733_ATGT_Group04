@@ -37,20 +37,30 @@ namespace CarRepair.Editor
             try
             {
                 var shop=UnityEngine.Object.FindObjectOfType<WorkshopShift>();
-                var parts=shop.Sedan.GetComponentsInChildren<Renderer>(true);
-                var geometry=parts.Where(r=>r.name!="Road film").Select(r=>r.name+" "+r.enabled+"/"+r.gameObject.activeInHierarchy+" "+r.GetType().Name+" "+r.bounds+" "+string.Join("|",r.sharedMaterials.Select(m=>m?m.name:"-")));
-                File.WriteAllLines(Path.Combine(Environment.GetEnvironmentVariable("WORKSHOP_EVIDENCE"),"geometry.txt"),geometry);
-                if(shop.ActiveJob.GetType().Name!="FirstSedanJob") throw new Exception("Opening must use the wash-first sedan.");
-                AshfordWorkshopChecks.CheckAssembly(shop);
-                var head=shop.Player.Head;
-                WorkshopShiftSceneAudit.Render("arrival.png",head.position,head.position+head.forward,76);
-                WorkshopShiftSceneAudit.Render("muddy-sedan.png",shop.Bay.position+new Vector3(3.4f,2.2f,-4.3f),shop.Bay.position+Vector3.up*.75f,55);
-                WorkshopShiftSceneAudit.Render("mud-rear.png",shop.Bay.position+new Vector3(-3.6f,2.1f,4.5f),shop.Bay.position+Vector3.up*.72f,52);
-                WorkshopShiftSceneAudit.Render("mud-door.png",shop.Bay.position+new Vector3(2.1f,1.35f,-.86f),shop.Bay.position+new Vector3(.75f,.75f,-.12f),66);
-                if(SessionState.GetBool(Key+".capture",false)) { Finish(null); return; }
-                shop.StartCoroutine(Drive(Exercise(shop)));
+                if(!shop.AtDeskIntake)
+                    throw new Exception("Opening must land at the service desk computer intake page.");
+                shop.StartCoroutine(Drive(BeginAndExercise(shop)));
             }
             catch(Exception e) { Finish(e.ToString()); }
+        }
+        static IEnumerator BeginAndExercise(WorkshopShift shop)
+        {
+            var deskHead=shop.Player.Head;
+            WorkshopShiftSceneAudit.Render("desk-intake.png",deskHead.position,deskHead.position+deskHead.forward,72);
+            shop.AcceptSelectedJob();
+            yield return new WaitForSeconds(.55f);
+            var parts=shop.Sedan.GetComponentsInChildren<Renderer>(true);
+            var geometry=parts.Where(r=>r.name!="Road film").Select(r=>r.name+" "+r.enabled+"/"+r.gameObject.activeInHierarchy+" "+r.GetType().Name+" "+r.bounds+" "+string.Join("|",r.sharedMaterials.Select(m=>m?m.name:"-")));
+            File.WriteAllLines(Path.Combine(Environment.GetEnvironmentVariable("WORKSHOP_EVIDENCE"),"geometry.txt"),geometry);
+            if(shop.ActiveJob==null || shop.ActiveJob.GetType().Name!="FirstSedanJob") throw new Exception("Accepting ticket 1 must open the wash-first sedan.");
+            AshfordWorkshopChecks.CheckAssembly(shop);
+            var head=shop.Player.Head;
+            WorkshopShiftSceneAudit.Render("arrival.png",head.position,head.position+head.forward,76);
+            WorkshopShiftSceneAudit.Render("muddy-sedan.png",shop.Bay.position+new Vector3(3.4f,2.2f,-4.3f),shop.Bay.position+Vector3.up*.75f,55);
+            WorkshopShiftSceneAudit.Render("mud-rear.png",shop.Bay.position+new Vector3(-3.6f,2.1f,4.5f),shop.Bay.position+Vector3.up*.72f,52);
+            WorkshopShiftSceneAudit.Render("mud-door.png",shop.Bay.position+new Vector3(2.1f,1.35f,-.86f),shop.Bay.position+new Vector3(.75f,.75f,-.12f),66);
+            if(SessionState.GetBool(Key+".capture",false)) yield break;
+            yield return Exercise(shop);
         }
         static void OnLog(string message,string trace,LogType type)
         { if(type==LogType.Error || type==LogType.Exception || type==LogType.Assert) errors++; }

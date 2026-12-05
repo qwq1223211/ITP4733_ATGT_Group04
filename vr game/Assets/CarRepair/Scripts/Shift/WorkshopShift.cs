@@ -8,13 +8,25 @@ namespace CarRepair
     [DefaultExecutionOrder(120)]
     public sealed class WorkshopShift : MonoBehaviour
     {
-        internal enum Page { Work, Stations, Controls, Settings, Pause, ExitToMenu, RestartJob, RestartShift, Tickets, Receipt, TicketDetails, Inspect, Details, Position, Guide }
-        internal static readonly string[] Vehicles = { "Ashford64 sedan", "City hatchback", "Service van", "Returning sedan" };
-        internal static readonly string[] Complaints = { "Wash and service the Ashford64", "Blower cuts out at speed 2", "Rear tire loses pressure", "Engine rattle and fresh oil" };
+        internal enum Page { Work, Stations, Controls, Settings, Pause, ExitToMenu, RestartJob, RestartShift, Tickets, Receipt, TicketDetails, Inspect, Details, Position, Guide, Intake, Shop }
+        internal static readonly string[] Vehicles = { "Ashford64 sedan", "City hatchback", "Service van" };
+        internal static readonly string[] Complaints = { "Wash and service the Ashford64", "Wash, wiper & blower speed 2", "Wash arch & rear tire leak" };
+        internal static readonly string[] CustomerNotesEn =
+        {
+            "Customer: \"Muddy backroads left the shell filthy—filter's choked, left lamp out, coolant due, wipers streak.\"\nShared: High-pressure wash, wipers  |  Unique: Filter, bulb, radiator",
+            "Customer: \"Front glass is splattered and streaky, and the cabin blower cuts out on speed 2.\"\nShared: Exterior wash, front wiper  |  Unique: Blower switch & bench contact clean",
+            "Customer: \"Rear wheel arch is caked in mud and the rear tire loses pressure on the road.\"\nShared: Wheel-arch wash, 4 lug nuts  |  Unique: Lift wheel, find leak, valve core"
+        };
+        internal static readonly string[] CustomerNotesZh =
+        {
+            "车主留言：「刚跑完泥路车身满是泥，进气发闷、左前灯不亮、水箱渗液、雨刷刮不净。」\n共同项：高压洗车 · 雨刷   ｜   独特项：空滤 · 左前灯 · 冷却水箱",
+            "车主留言：「车头和前挡全是泥点、雨刷刮花，车厢空调鼓风机切到 2 档就突然停风。」\n共同项：车身高压快洗 · 前挡雨刷   ｜   独特项：副驾开关与工作台触点除锈",
+            "车主留言：「配送货车后轮拱糊满泥浆，右后胎慢漏气，先冲净泥块再拆轮补压。」\n共同项：后轮拱冲泥 · 4颗轮毂螺母   ｜   独特项：举升机卸轮查漏换气门芯"
+        };
         ShiftRun run = new ShiftRun();
         PartAudio vehicleAudio;
         float repairSeconds;
-        int initialErrors, installAttempts;
+        int initialErrors, reportErrors, installAttempts;
         internal void RecordInstallAttempt() => installAttempts++;
 
         readonly Dictionary<string,int> failures = new Dictionary<string,int>();
@@ -35,10 +47,15 @@ namespace CarRepair
         public ServiceStation Station { get; private set; }
         public bool Paused { get; private set; }
         public bool PanelOpen => View != Page.Work && View != Page.Inspect;
+        public bool AtDeskIntake => Station == ServiceStation.Desk && View == Page.Intake;
+        public bool AtToolShop => View == Page.Shop;
         internal bool MenuVisible => board && board.MenuVisible;
         internal ShiftRun Run => run;
         internal Page View { get; private set; }
         internal int LastJob { get; private set; }
+        internal int SelectedTicket { get; set; }
+        Page deskReturnPage = Page.Intake;
+        ServiceStation lastWorkStation = ServiceStation.Hood;
         internal string Objective { get; private set; }
         internal string Hint { get; private set; }
         internal string Evidence { get; private set; }
@@ -46,8 +63,9 @@ namespace CarRepair
         internal bool Tips { get; private set; } = true;
         internal bool ShowingHint { get; private set; }
         internal WorkshopInspection Inspection { get; private set; }
-        internal string[] Receipts { get; private set; } = new string[4];
+        internal string[] Receipts { get; private set; } = new string[ShiftRun.VehicleCount];
         WorkshopBoard board;
+        WorkshopDecor decor;
         WorkshopMotionHint motionHint;
         GameObject jobRoot;
         Vector3 landing, facing, bayHome;
@@ -84,11 +102,84 @@ namespace CarRepair
             board = gameObject.AddComponent<WorkshopBoard>();
             board.Initialize(this);
             gameObject.AddComponent<WorkshopAtmosphere>();
+            decor = gameObject.AddComponent<WorkshopDecor>();
+            decor.Build(this);
             motionHint=gameObject.AddComponent<WorkshopMotionHint>();
             gameObject.AddComponent<WorkshopVisualGuide>().Initialize(this);
-            BeginJob(0, true);
+            legacySedan.gameObject.SetActive(false);
+            if (legacyContactRoot) legacyContactRoot.gameObject.SetActive(false);
+            SelectedTicket = 0;
+            OpenDeskComputer(Page.Intake, true);
             WorkshopFieldCheck.Attach(this);
-            Debug.Log("Workshop shift ready | Ashford64 | Hood | "+(UnityEngine.XR.XRSettings.isDeviceActive?"XR active":"Desktop view"));
+            Debug.Log("Workshop shift ready | Garage OS | Desk | "+(UnityEngine.XR.XRSettings.isDeviceActive?"XR active":"Desktop view"));
+        }
+
+        internal void OpenDeskComputer(Page page = Page.Intake, bool playChime = false)
+        {
+            if (page == Page.Intake) SelectedTicket = Mathf.Clamp(SelectedTicket, 0, ShiftRun.VehicleCount - 1);
+            deskReturnPage = page == Page.Receipt ? Page.Receipt : Page.Intake;
+            Station = ServiceStation.Desk;
+            motionHint.Stop();
+            Inspection.Close();
+            ParkCart(ServiceStation.Desk);
+            PoseFor(ServiceStation.Desk, out landing, out facing);
+            Player.Travel(landing, facing, () =>
+            {
+                Open(page);
+                if (playChime) WorkshopAtmosphere.PlayNewOrder();
+            });
+            Inspection.FrameStation(Station, Bench, Bay);
+        }
+
+        public void AcceptSelectedJob()
+        {
+            int index = Mathf.Clamp(SelectedTicket, 0, ShiftRun.VehicleCount - 1);
+            BeginJob(index, index == 0);
+        }
+
+        public void SelectTicket(int index)
+        {
+            SelectedTicket = Mathf.Clamp(index, 0, ShiftRun.VehicleCount - 1);
+            Notice = null;
+            board.Refresh();
+        }
+
+        public bool BuyToolUpgrade(ToolUpgrade upgrade)
+        {
+            if (run.HasUpgrade(upgrade))
+            {
+                Inform(WorkshopLocale.Tr("Upgrade already equipped.", "该工具升级已装备。"));
+                return false;
+            }
+            if (!run.BuyUpgrade(upgrade))
+            {
+                int price = ShiftRun.UpgradePrices[(int)upgrade];
+                Inform(WorkshopLocale.Tr($"Need ${price} (balance ${run.Balance}).", $"需要 ${price}（当前余额 ${run.Balance}）。"));
+                return false;
+            }
+            var origin = Player && Player.Head ? Player.Head.position + Player.Head.forward * .72f : transform.position;
+            WorkshopAtmosphere.PlayPurchase(origin);
+            int goalBonus = run.ClaimGoalBonuses();
+            ApplyUpgradesToEquipment();
+            decor?.RefreshProgress();
+            Inform(goalBonus > 0
+                ? WorkshopLocale.Tr($"Upgrade equipped! +${goalBonus} shift goal bonus!", $"升级已生效！达成班次目标额外奖励 +${goalBonus}！")
+                : WorkshopLocale.Tr("Upgrade installed and ready.", "升级已安装生效！"));
+            return true;
+        }
+
+        internal void ApplyUpgradesToEquipment()
+        {
+            Player?.ApplyUpgrades(run);
+            if (ActiveJob is FirstSedanJob first) first.ApplyUpgrades(run);
+        }
+
+        internal void ReturnToActiveBay()
+        {
+            if (!ActiveJob) { Open(Page.Intake); return; }
+            var target = Available(lastWorkStation) ? lastWorkStation :
+                run.Job == 1 ? ServiceStation.Cabin : run.Job == 2 ? ServiceStation.Lift : ServiceStation.Hood;
+            Land(target);
         }
 
         Transform Anchor(string title, Vector3 world, float yaw)
@@ -122,6 +213,7 @@ namespace CarRepair
             run.Begin(index);
             repairSeconds=0;
             initialErrors=vehicleAudio ? vehicleAudio.ErrorCount : 0;
+            reportErrors=0;
             installAttempts=0;
             LastJob = index;
             Bay.position=bayHome+(index==1 ? Vector3.forward*.95f : Vector3.zero);
@@ -134,12 +226,16 @@ namespace CarRepair
             ShowingHint = false;
 
             jobRoot = WorkshopProps.Node(transform,Vehicles[index] + " work order",Vector3.zero);
-            Type[] jobs = { typeof(FirstSedanJob), typeof(CabinJob), typeof(WheelJob), typeof(CoverJob) };
+            Type[] jobs = { typeof(FirstSedanJob), typeof(CabinJob), typeof(WheelJob) };
             ActiveJob = (WorkshopJob)jobRoot.AddComponent(jobs[index]);
             Station = index == 1 ? ServiceStation.Cabin :
                 index == 2 ? ServiceStation.Lift : ServiceStation.Hood;
+            lastWorkStation = Station;
             ParkCart(Station);
             ActiveJob.Begin(this,guided);
+            ApplyUpgradesToEquipment();
+            WorkshopAtmosphere.PlayShutterTransition();
+            WorkshopAtmosphere.PlayEngineArrival();
             starting = false;
             Land(Station,firstArrival:index==0);
         }
@@ -152,13 +248,15 @@ namespace CarRepair
                 Destroy(FirstCar.gameObject);
                 FirstCar = null;
             }
-            legacySedan.gameObject.SetActive(ticket == 3);
+            if (parkedAshford) parkedAshford.gameObject.SetActive(ticket == 0);
+            legacySedan.gameObject.SetActive(false);
             if (legacyContactRoot) legacyContactRoot.gameObject.SetActive(ticket != 0 && legacyContactsEnabled);
             vehicleAudio = legacySedan.GetComponent<PartAudio>();
             if (ticket != 0) return;
 
             if (parkedAshford)
             {
+                parkedAshford.gameObject.SetActive(true);
                 FirstCar = parkedAshford;
                 parkedAshford = null;
             }
@@ -171,6 +269,7 @@ namespace CarRepair
             }
             FirstCar.Bind(vehicleAudio);
             vehicleAudio = FirstCar.GetComponent<PartAudio>();
+            Player?.UpdateSedanFootprint(Sedan);
             Physics.SyncTransforms();
         }
 
@@ -201,6 +300,8 @@ namespace CarRepair
         {
             if (run.Verified == value) return;
             run.Verify(run.Ticket,value);
+            if (value && !starting && Player && Player.Head)
+                WorkshopAtmosphere.CelebrateStep(Player.Head.position + Player.Head.forward * .65f);
             if (!starting) board?.Refresh();
         }
 
@@ -209,6 +310,7 @@ namespace CarRepair
             if (string.IsNullOrEmpty(key)) return;
             failures.TryGetValue(key,out int count);
             failures[key] = count + 1;
+            reportErrors++;
             if (count == 1 && Tips)
             {
                 ShowingHint = true;
@@ -251,13 +353,15 @@ namespace CarRepair
         public void ToggleMenu()
         {
             if (Paused) { Open(Page.Pause); return; }
-            Open(PanelOpen && View!=Page.Receipt ? ActiveJob ? Page.Work : Page.Receipt : Page.Stations);
+            if (!ActiveJob) { Open(View == Page.Shop ? deskReturnPage : Page.Shop); return; }
+            if (Station == ServiceStation.Desk) { ReturnToActiveBay(); return; }
+            Open(PanelOpen && View != Page.Receipt ? Page.Work : Page.Stations);
         }
 
         public void TogglePause()
         {
             SetPause(!Paused);
-            Open(Paused ? Page.Pause : ActiveJob ? Page.Work : Page.Receipt);
+            Open(Paused ? Page.Pause : ActiveJob ? Page.Work : deskReturnPage);
         }
 
         internal void ExitToMenu()
@@ -294,7 +398,23 @@ namespace CarRepair
 
         internal void Back()
         {
-            Open(Paused ? Page.Pause : ActiveJob ? Page.Work : Page.Receipt);
+            if (Paused) { Open(Page.Pause); return; }
+            if (ActiveJob)
+            {
+                if (Station == ServiceStation.Desk)
+                {
+                    if (View == Page.Shop) { Open(Page.Intake); return; }
+                    if (View == Page.Controls || View == Page.Settings || View == Page.Guide) { Open(Page.Intake); return; }
+                    ReturnToActiveBay();
+                    return;
+                }
+                Open(Page.Work);
+                return;
+            }
+            if (View == Page.Shop || View == Page.Guide || View == Page.Controls || View == Page.Settings || View == Page.Tickets)
+                Open(deskReturnPage);
+            else
+                Open(Page.Intake);
         }
 
         public bool CloseInspect()
@@ -307,7 +427,7 @@ namespace CarRepair
         public WorkshopBoard Board => board;
         public WorkshopGuideVideo GuideVideo => board ? board.Guide : null;
         public bool GuideOpen => View == Page.Guide;
-        public void OpenGuide() { if (ActiveJob is FirstSedanJob) Open(Page.Guide); }
+        public void OpenGuide() { if (ActiveJob is FirstSedanJob || !ActiveJob) Open(Page.Guide); }
         public void CloseGuide() { if (View == Page.Guide) Back(); }
 
         public bool IsPanelControl(Transform control) => board && control && board.Owns(control);
@@ -331,6 +451,12 @@ namespace CarRepair
             if(issue!=null) { Back(); Inform(issue); motionHint.Play(ActiveJob); return; }
             if (TravelBlocked)
             { Inform("Put the part on its carrier and return your tools before moving."); return; }
+            if (station == ServiceStation.Desk)
+            {
+                OpenDeskComputer(ActiveJob ? Page.Shop : Page.Intake, false);
+                return;
+            }
+            lastWorkStation = station;
             Land(station);
         }
 
@@ -491,12 +617,19 @@ namespace CarRepair
             if (!run.Deliver(run.Ticket)) return;
             string outcome=ActiveJob is FirstSedanJob ? FirstSedanJob.RepairSummary :
                 string.IsNullOrEmpty(Evidence) ? "Installed check passed." : Evidence;
-            int errors=(vehicleAudio ? vehicleAudio.ErrorCount : 0)-initialErrors;
-            int payout=run.RecordPayout(LastJob,errors);
+            int errors=Mathf.Max(0,(vehicleAudio ? vehicleAudio.ErrorCount : 0)-initialErrors)+reportErrors;
+            int payout=run.RecordPayout(LastJob,errors,run.LastDeliveryWasFirst);
+            int goalBonus=run.ClaimGoalBonuses();
+            string tag=run.LastDeliveryWasFirst ? "" : WorkshopLocale.Tr(" (Replay)"," (重修练习)");
+            string bonusTag=goalBonus>0 ? WorkshopLocale.Tr($"  Goal +${goalBonus}",$"  目标奖励 +${goalBonus}") : "";
             Receipts[LastJob]=outcome+"\n"+RepairTask.FormatResult(repairSeconds,errors,installAttempts)+
-                $"\nInvoice +${payout}    Balance ${run.Balance}    Rating {run.LastStars}/3";
+                $"\nInvoice +${payout}{tag}{bonusTag}    Balance ${run.Balance}    Rating {run.LastStars}/3";
             WorkshopAtmosphere.CelebrateHandover(Player.Head.position+Player.Head.forward*.75f);
+            WorkshopAtmosphere.PlayEngineStartHealthy();
+            decor?.RefreshProgress();
+            SelectedTicket = run.NextRecommendedJob;
             ClearJob();
+            deskReturnPage = Page.Receipt;
             Land(ServiceStation.Desk);
         }
 
@@ -505,7 +638,11 @@ namespace CarRepair
             run.Reset();
             Array.Clear(Receipts,0,Receipts.Length);
             Tips = true;
-            BeginJob(0,true);
+            SelectedTicket = 0;
+            ClearJob();
+            ApplyUpgradesToEquipment();
+            decor?.RefreshProgress();
+            OpenDeskComputer(Page.Intake, true);
         }
     }
 }

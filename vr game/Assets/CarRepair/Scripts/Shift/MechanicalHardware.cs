@@ -203,7 +203,7 @@ namespace CarRepair
             if (engaged==null)
             {
                 if(nearest!=null) feedback.Show(nearest.Socket,tool,shop.Player.Head,
-                    nearest.FixedStud ? "Fixed stud" : "Seat socket on bolt",0);
+                    nearest.FixedStud ? WorkshopLocale.Tr("Fixed stud","固定螺柱") : WorkshopLocale.Tr("Seat socket on bolt","套筒对准螺母"),0);
                 return;
             }
             shop.Player.SeatRatchet(engaged.Head);
@@ -212,7 +212,7 @@ namespace CarRepair
             {
                 stroke.Reset();
                 engaged.Draw();
-                feedback.Show(engaged.Socket,tool,shop.Player.Head,"Seat socket on bolt",0);
+                feedback.Show(engaged.Socket,tool,shop.Player.Head,WorkshopLocale.Tr("Seat socket on bolt","套筒对准螺母"),0);
                 return;
             }
             var axis=engaged.Socket.InverseTransformDirection(tool.right);
@@ -222,9 +222,9 @@ namespace CarRepair
             bool atLimit=loosen ? engaged.state.Steps==0 : engaged.state.Tight;
             bool returning=stroke.OnReturnStroke;
             bool reverse = engaged.SuggestedLoosen.HasValue && engaged.SuggestedLoosen.Value != loosen;
-            string message=reverse ? (loosen ? "Flip pawl to TIGHTEN" : "Flip pawl to LOOSEN") :
-                atLimit ? (loosen ? "Fully loose" : "Fully tight") :
-                returning ? "Swing back" : (loosen ? "Loosen" : "Tighten");
+            string message=reverse ? (loosen ? WorkshopLocale.Tr("Flip pawl to TIGHTEN","拨动换向拨片至「拧紧」") : WorkshopLocale.Tr("Flip pawl to LOOSEN","拨动换向拨片至「松开」")) :
+                atLimit ? (loosen ? WorkshopLocale.Tr("Fully loose","已完全松开") : WorkshopLocale.Tr("Fully tight","已完全拧紧")) :
+                returning ? WorkshopLocale.Tr("Swing back","反向回摆") : (loosen ? WorkshopLocale.Tr("Loosen","拧松") : WorkshopLocale.Tr("Tighten","拧紧"));
             float sweep=(atLimit || reverse) ? 0 : sign*(returning ? -RatchetStroke.ReturnAngle : RatchetStroke.DriveAngle)*Mathf.Max(.25f,1-stroke.Fraction);
             if (!engaged.HasTorqueGauge || reverse)
                 feedback.Show(engaged.Socket,tool,shop.Player.Head,message,sweep,reverse ? shop.Player.RatchetLever : null);
@@ -236,11 +236,13 @@ namespace CarRepair
             if (!drive)
             {
                 engaged.Draw(atLimit || returning ? 0 : sign*stroke.Fraction);
-                if (stroke.Returned) fx?.PlayRelease();
+                if (stroke.Returned) { fx?.PlayRelease(); WorkshopAtmosphere.PlayRatchetClick(); }
                 return;
             }
             if (engaged.Turn(loosen))
             {
+                if (shop.Run.HasUpgrade(ToolUpgrade.SpeedRatchet)) engaged.Turn(loosen);
+                WorkshopAtmosphere.PlayRatchetClick();
                 fx?.PlaySocketIn(); shop.Player.Pulse(engaged.Socket,.35f,.05f);
                 changed?.Invoke(engaged);
             }

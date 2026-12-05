@@ -38,12 +38,15 @@ namespace CarRepair.Editor
             var right = InputSystem.AddDevice<XRSimulatedController>();
             bool originalToggle = player.ToggleGrab;
             bool originalMirror = player.LeftHanded, originalFront = player.BeltFront;
+            bool originalDrop = player.NaturalDropTools, originalSmooth = player.SmoothTurn;
             float originalHeight = player.BeltHeight;
             try
             {
                 InputSystem.SetDeviceUsage(left,CommonUsages.LeftHand);
                 InputSystem.SetDeviceUsage(right,CommonUsages.RightHand);
                 player.ToggleGrab = false;
+                player.NaturalDropTools = false;
+                player.SmoothTurn = false;
                 Vector3 center = player.Head.position + Vector3.up * 7;
                 target.transform.position = center;
                 var part = WorkshopProps.Box(target.transform,"Sample spindle",Vector3.zero,Vector3.one*.035f,Color.gray);
@@ -230,8 +233,14 @@ namespace CarRepair.Editor
                     l.primary2DAxis = Vector2.up;
                     r.primary2DAxis = Vector2.right;
                     yield return Set(left,l,right,r);
-                    Require(Quaternion.Angle(player.Head.rotation,heading)<.2f && Vector3.Distance(player.Head.position,location)<.005f,
-                        "Neither repair-station stick may turn or move the player.");
+                    Require(Vector3.Distance(player.Head.position,location)<.005f,
+                        "Fixed repair-station left stick must not translate the player.");
+                    Require(Mathf.Abs(Quaternion.Angle(player.Head.rotation,heading)-30f) < .5f,
+                        "Right stick must turn 30 degrees around the tracked head at every station.");
+                    var afterStationTurn = player.Head.rotation;
+                    yield return Set(left,l,right,r);
+                    Require(Quaternion.Angle(player.Head.rotation,afterStationTurn)<.2f,
+                        "A held snap-turn stick must not repeat.");
                     shift.GoTo(ServiceStation.Desk);
                     yield return new WaitForSecondsRealtime(.42f);
                     l.primary2DAxis = r.primary2DAxis = Vector2.zero;
@@ -244,7 +253,29 @@ namespace CarRepair.Editor
                     yield return Set(left,l,right,r);
                     Require(Quaternion.Angle(player.Head.rotation,after)<.2f,"A held desk stick must not repeat.");
                 }
-                Debug.Log("Workshop controller input checks passed: selection transfer, tracking loss and replacement, pause, exclusive pointing, belt recall, physical ratchet reversal, and station turning.");
+                // Verify natural physics drop + no-bend Force-Pull recovery + Recall.
+                player.NaturalDropTools = true;
+                player.ToggleGrab = false;
+                r = State(space, player.RatchetSlot.position);
+                yield return Set(left, l, right, r);
+                r.grip = 1f;
+                yield return Set(left, l, right, r);
+                Require(player.RatchetHeld, "Right hand must grab ratchet for natural-drop check.");
+                Vector3 dropSpot = player.Head.position + player.Head.forward * .75f - Vector3.up * .20f;
+                r = State(space, dropSpot);
+                r.grip = 1f;
+                yield return Set(left, l, right, r);
+                r.grip = 0f;
+                yield return Set(left, l, right, r);
+                Require(!player.RatchetHeld && ratchet.Dropped,
+                    "Releasing a tool away from its holster with NaturalDropTools must drop it naturally.");
+                player.RecallTools();
+                yield return null;
+                Require(!ratchet.Dropped && player.ToolsStowed,
+                    "RecallTools must neatly restore any naturally dropped tool.");
+                player.NaturalDropTools = false;
+
+                Debug.Log("Workshop controller input checks passed: selection transfer, tracking loss and replacement, pause, exclusive pointing, belt recall, natural drop, physical ratchet reversal, and station turning.");
             }
             finally
             {
@@ -252,6 +283,8 @@ namespace CarRepair.Editor
                 player.LeftHanded = originalMirror;
                 player.BeltFront = originalFront;
                 player.BeltHeight = originalHeight;
+                player.NaturalDropTools = originalDrop;
+                player.SmoothTurn = originalSmooth;
                 if (shift.Paused) shift.TogglePause();
                 if (shift.Station != original) shift.GoTo(original);
                 if (left.added) InputSystem.RemoveDevice(left);

@@ -110,6 +110,13 @@ namespace CarRepair
             guidance=gameObject.AddComponent<AshfordFirstTicketGuidance>();
             guidance.Build(this,shop);
             gameObject.AddComponent<WorkshopCartBatches>().Build(shop.Cart);
+            ApplyUpgrades(shop.Run);
+        }
+
+        internal void ApplyUpgrades(ShiftRun run)
+        {
+            Wash?.ApplyUpgrades(run);
+            Engine?.ApplyUpgrades(run);
         }
 
         public static bool IsWheelTrack(string item) => item=="Wheel track" ||
@@ -261,14 +268,26 @@ namespace CarRepair
                 lip.gameObject.SetActive(true);
                 catchGrip.gameObject.SetActive(false);
                 Car.ReleaseCatch(0);
+                WorkshopAtmosphere.PlayHoodClunk();
+                if(Engine && Engine.Complete)
+                {
+                    WorkshopAtmosphere.PlayEngineStartHealthy();
+                    WorkshopAtmosphere.CelebrateStep(Car.Point(AshfordServiceCar.LiftGrip));
+                }
                 return;
             }
             if(hoodAngle>=FullOpen)
             {
+                bool wasSupporting = support < 1f;
                 support=Mathf.MoveTowards(support,1f,Time.deltaTime*4f);
                 Car.SetStay(support);
                 if(support>=1f)
                 {
+                    if(wasSupporting)
+                    {
+                        WorkshopAtmosphere.PlayHoodClunk();
+                        shop.Player.Pulse(Car.Part("HoodPropRod"),.24f,.045f);
+                    }
                     Engine.Open();
                     lip.gameObject.SetActive(true);
                 }
@@ -319,7 +338,7 @@ namespace CarRepair
                 else
                 {
                     hoodAngle=Mathf.Clamp(angleAtGrip+Vector3.Dot(travel,Car.Frame.up)*220f,0f,FullOpen);
-                    assisted=hoodAngle>=15f;
+                    assisted=hoodAngle>=12f;
                 }
             }
             else
@@ -334,6 +353,31 @@ namespace CarRepair
             assisted=false;
             operatingHand=null;
             lip.gameObject.SetActive(false);
+        }
+
+        internal string NextGoalSummary()
+        {
+            if (Wash == null || Engine == null || Wiper == null) return "";
+            int done = (Wash.Clean ? 1 : 0) + (Wiper.Complete ? 1 : 0) + (Engine.FilterFitted ? 1 : 0) +
+                (Engine.LampTested ? 1 : 0) + (Engine.RadiatorRefitted && Engine.ShieldTight ? 1 : 0);
+            if (done >= 5)
+                return WorkshopLocale.Tr("✓ 5/5 DONE — Press HAND OVER below", "✓ 5/5 全部完成 — 点击下方「交车」结账");
+            if (!Wash.Clean)
+            {
+                int pct = Mathf.Clamp(Mathf.RoundToInt(Wash.WashCoverage * 100f), 0, 99);
+                return pct == 0
+                    ? WorkshopLocale.Tr($"[{done}/5] Wash body (Left stick walks · Gun on right)", $"[{done}/5] 清洗车身 · 左摇杆移动 · 水枪在右侧")
+                    : WorkshopLocale.Tr($"[{done}/5] Wash body ({pct}%) — Gun on right", $"[{done}/5] 清洗车身 ({pct}%) · 水枪在右侧");
+            }
+            if (!HoodOpen && (!Engine.FilterFitted || !Engine.LampTested || !Engine.RadiatorRefitted || !Engine.ShieldTight))
+                return WorkshopLocale.Tr($"[{done}/5] Lift front hood edge to open bay", $"[{done}/5] 直接抬起引擎盖前缘");
+            if (!Engine.FilterFitted)
+                return WorkshopLocale.Tr($"[{done}/5] Air filter: unclip & swap element", $"[{done}/5] 空气滤芯：开卡扣换新滤芯");
+            if (!Engine.LampTested)
+                return WorkshopLocale.Tr($"[{done}/5] Left headlamp: swap bulb & plug", $"[{done}/5] 左前灯：拆螺母换灯泡并插回");
+            if (!Engine.RadiatorRefitted || !Engine.ShieldTight)
+                return WorkshopLocale.Tr($"[{done}/5] Cooling: drain, service radiator & refill", $"[{done}/5] 冷却水箱：排液拆装并回注");
+            return WorkshopLocale.Tr($"[{done}/5] Wiper: swap worn blade on glass", $"[{done}/5] 雨刷：更换前挡老化雨刷");
         }
 
         void Update()

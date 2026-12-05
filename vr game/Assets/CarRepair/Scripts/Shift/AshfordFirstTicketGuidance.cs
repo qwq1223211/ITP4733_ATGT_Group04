@@ -468,8 +468,20 @@ namespace CarRepair
             if(requested && best.Score<1f)
             {
                 if(best.Topic==Topic.None)
+                {
+                    if(!job.Wash.Clean)
+                        return new Cue {Topic=Topic.Wash,Target=job.Wash.Hook,Score=2.3f,
+                            Copy=WorkshopLocale.Tr("Wash the car: gun is on your right.","清洗车身：水枪在右侧支架上。")};
+                    if(!job.HoodOpen && !engine.Complete && job.HoodCue)
+                        return new Cue {Topic=Topic.Hood,Target=job.HoodCue,Score=2.3f,
+                            Copy=WorkshopLocale.Tr("Grip the front edge and lift.","抓住引擎盖前缘直接向上抬。")};
+                    if(!wiper.Complete && wiper.GuideTarget)
+                        return new Cue {Topic=Topic.Wiper,Target=wiper.GuideTarget,Score=2.3f,Copy=wiper.Instruction};
                     return new Cue {Topic=Topic.Cart,Target=card,Score=2.3f,
-                        Copy=WorkshopLocale.Tr("See the work order on the cart.","查看工具车上的工单。")};
+                        Copy=job.Wash.Clean && engine.Complete && wiper.Complete
+                            ? WorkshopLocale.Tr("All done! Press HAND OVER on the cart.","全部完成！点击工具车「交车」结账。")
+                            : WorkshopLocale.Tr("See the work order on the cart.","查看工具车上的工单。")};
+                }
                 best.Score=2.4f;
             }
             return best;

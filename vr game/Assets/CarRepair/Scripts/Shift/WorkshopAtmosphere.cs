@@ -14,6 +14,8 @@ namespace CarRepair
 
         AudioSource ambientSource, sfxSource;
         AudioClip ambientClip, uiClickClip, milestoneClip, fanfareClip;
+        AudioClip newOrderClip, purchaseClip, shutterClip, ratchetClip, hoodClunkClip, coolantClip;
+        AudioClip engineArrivalClip, engineHealthyClip, toolDropClip, forcePullClip;
         ParticleSystem celebrationFx;
         Material particleMaterial;
         float ambientVolume = BaseAmbientVolume;
@@ -48,6 +50,16 @@ namespace CarRepair
                 uiClickClip = BuildUiClick();
                 milestoneClip = BuildChime(new[] { 523.25f, 659.25f, 783.99f }, .085f, .24f, .22f);
                 fanfareClip = BuildChime(new[] { 523.25f, 659.25f, 783.99f, 1046.50f }, .095f, .34f, .26f);
+                newOrderClip = BuildChime(new[] { 783.99f, 1046.50f }, .09f, .22f, .20f);
+                purchaseClip = BuildChime(new[] { 659.25f, 880.00f, 1318.51f }, .075f, .26f, .24f);
+                shutterClip = BuildShutterTransition();
+                ratchetClip = BuildRatchetClick();
+                hoodClunkClip = BuildHoodClunk();
+                coolantClip = BuildCoolantFlow();
+                engineArrivalClip = BuildEngineArrival();
+                engineHealthyClip = BuildEngineStartHealthy();
+                toolDropClip = BuildToolDrop();
+                forcePullClip = BuildForcePull();
 
                 ambientSource = gameObject.AddComponent<AudioSource>();
                 ambientSource.clip = ambientClip;
@@ -86,6 +98,21 @@ namespace CarRepair
             current.sfxSource.PlayOneShot(current.uiClickClip, .28f);
         }
 
+        public static void PlayToolDrop(float impactSpeed = 1f)
+        {
+            if (!soundEnabled || !current || !current.sfxSource || !current.toolDropClip) return;
+            current.sfxSource.pitch = Random.Range(.88f, 1.12f);
+            float vol = Mathf.Clamp(impactSpeed * .24f, .14f, .44f);
+            current.sfxSource.PlayOneShot(current.toolDropClip, vol);
+        }
+
+        public static void PlayForcePull()
+        {
+            if (!soundEnabled || !current || !current.sfxSource || !current.forcePullClip) return;
+            current.sfxSource.pitch = Random.Range(.96f, 1.06f);
+            current.sfxSource.PlayOneShot(current.forcePullClip, .32f);
+        }
+
         public static void CelebrateStep(Vector3 worldPosition)
         {
             if (!current) return;
@@ -106,6 +133,66 @@ namespace CarRepair
                 current.sfxSource.PlayOneShot(current.fanfareClip, .55f);
             }
             current.Burst(worldPosition, 34, 1.35f);
+        }
+
+        public static void PlayNewOrder()
+        {
+            if (!soundEnabled || !current || !current.sfxSource || !current.newOrderClip) return;
+            current.sfxSource.pitch = 1f;
+            current.sfxSource.PlayOneShot(current.newOrderClip, .34f);
+        }
+
+        public static void PlayPurchase(Vector3 worldPosition)
+        {
+            if (!current) return;
+            if (soundEnabled && current.sfxSource && current.purchaseClip)
+            {
+                current.sfxSource.pitch = 1f;
+                current.sfxSource.PlayOneShot(current.purchaseClip, .44f);
+            }
+            current.Burst(worldPosition, 22, 1.05f);
+        }
+
+        public static void PlayShutterTransition()
+        {
+            if (!soundEnabled || !current || !current.sfxSource || !current.shutterClip) return;
+            current.sfxSource.pitch = Random.Range(.95f, 1.04f);
+            current.sfxSource.PlayOneShot(current.shutterClip, .28f);
+        }
+
+        public static void PlayRatchetClick()
+        {
+            if (!soundEnabled || !current || !current.sfxSource || !current.ratchetClip) return;
+            current.sfxSource.pitch = Random.Range(.92f, 1.10f);
+            current.sfxSource.PlayOneShot(current.ratchetClip, .38f);
+        }
+
+        public static void PlayHoodClunk()
+        {
+            if (!soundEnabled || !current || !current.sfxSource || !current.hoodClunkClip) return;
+            current.sfxSource.pitch = Random.Range(.94f, 1.04f);
+            current.sfxSource.PlayOneShot(current.hoodClunkClip, .42f);
+        }
+
+        public static void PlayCoolantFlow()
+        {
+            if (!soundEnabled || !current || !current.sfxSource || !current.coolantClip) return;
+            current.sfxSource.pitch = Random.Range(.95f, 1.06f);
+            current.sfxSource.PlayOneShot(current.coolantClip, .32f);
+        }
+
+        public static void PlayEngineArrival()
+        {
+            if (!soundEnabled || !current || !current.sfxSource || !current.engineArrivalClip) return;
+            current.sfxSource.pitch = 1f;
+            current.sfxSource.PlayOneShot(current.engineArrivalClip, .28f);
+        }
+
+        public static void PlayEngineStartHealthy()
+        {
+            if (!soundEnabled || !current || !current.sfxSource || !current.engineHealthyClip) return;
+            current.sfxSource.pitch = 1f;
+            current.sfxSource.PlayOneShot(current.engineHealthyClip, .34f);
         }
 
         void Burst(Vector3 worldPosition, int count, float speedScale)
@@ -247,6 +334,199 @@ namespace CarRepair
             return clip;
         }
 
+        static AudioClip BuildShutterTransition()
+        {
+            const float seconds = .28f;
+            int count = Mathf.RoundToInt(SampleRate * seconds);
+            var data = new float[count];
+            var rng = new System.Random(7123);
+            float lp = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)SampleRate;
+                float u = i / (float)count;
+                float env = Mathf.Sin(u * Mathf.PI);
+                float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * .84f + noise * .16f;
+                float hum = Mathf.Sin(2f * Mathf.PI * (140f + 90f * u) * t) * .22f;
+                data[i] = Mathf.Clamp((lp * .75f + hum) * env * .72f, -1f, 1f);
+            }
+            var clip = AudioClip.Create("Workshop shutter transition", count, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        static AudioClip BuildRatchetClick()
+        {
+            const float seconds = .026f;
+            int count = Mathf.RoundToInt(SampleRate * seconds);
+            var data = new float[count];
+            var rng = new System.Random(9012);
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)SampleRate;
+                float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                float ping = Mathf.Sin(2f * Mathf.PI * 2650f * t) * .55f + Mathf.Sin(2f * Mathf.PI * 4120f * t) * .28f;
+                float env = Mathf.Exp(-t * 170f);
+                data[i] = Mathf.Clamp((ping + noise * .32f) * env, -1f, 1f);
+            }
+            var clip = AudioClip.Create("Ratchet pawl click", count, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        static AudioClip BuildHoodClunk()
+        {
+            const float seconds = .15f;
+            int count = Mathf.RoundToInt(SampleRate * seconds);
+            var data = new float[count];
+            var rng = new System.Random(3344);
+            float lp = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)SampleRate;
+                float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * .91f + noise * .09f;
+                float thud = Mathf.Sin(2f * Mathf.PI * (92f * Mathf.Exp(-t * 14f) + 46f) * t) * .78f;
+                float latch = Mathf.Sin(2f * Mathf.PI * 640f * t) * Mathf.Exp(-t * 95f) * .32f;
+                float env = Mathf.Exp(-t * 24f);
+                data[i] = Mathf.Clamp((thud + lp * .4f) * env + latch, -1f, 1f);
+            }
+            var clip = AudioClip.Create("Hood latch clunk", count, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        static AudioClip BuildCoolantFlow()
+        {
+            const float seconds = .36f;
+            int count = Mathf.RoundToInt(SampleRate * seconds);
+            var data = new float[count];
+            var rng = new System.Random(5566);
+            float lp = 0f, prev = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float u = i / (float)count;
+                float t = i / (float)SampleRate;
+                float env = Mathf.Sin(u * Mathf.PI) * (.72f + .28f * Mathf.Sin(2f * Mathf.PI * 11f * t));
+                float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * .76f + noise * .24f;
+                float band = lp - prev * .62f;
+                prev = lp;
+                data[i] = Mathf.Clamp(band * env * 1.15f, -1f, 1f);
+            }
+            var clip = AudioClip.Create("Coolant flow", count, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        static AudioClip BuildEngineArrival()
+        {
+            const float seconds = .72f;
+            int count = Mathf.RoundToInt(SampleRate * seconds);
+            var data = new float[count];
+            var rng = new System.Random(2211);
+            float phase = 0f, lp = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)SampleRate;
+                float u = i / (float)count;
+                float freq = Mathf.Lerp(64f, 28f, u) + Mathf.Sin(2f * Mathf.PI * 6.5f * t) * 4.5f;
+                phase += 2f * Mathf.PI * freq / SampleRate;
+                float engine = Mathf.Sin(phase) * .58f + Mathf.Sin(phase * 2f) * .28f + Mathf.Sin(phase * 3f) * .12f;
+                float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * .88f + noise * .12f;
+                float sputter = .65f + .35f * Mathf.Sin(2f * Mathf.PI * 9f * t);
+                float env = Mathf.Min(1f, u * 10f) * (1f - u) * sputter;
+                data[i] = Mathf.Clamp((engine * .78f + lp * .32f) * env, -1f, 1f);
+            }
+            var clip = AudioClip.Create("Engine arrival idle down", count, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        static AudioClip BuildEngineStartHealthy()
+        {
+            const float seconds = 1.25f;
+            int count = Mathf.RoundToInt(SampleRate * seconds);
+            var data = new float[count];
+            var rng = new System.Random(8844);
+            float phase = 0f, lp = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)SampleRate;
+                float sample;
+                if (t < .34f)
+                {
+                    // Rhythmic starter crank before ignition catches.
+                    float crank = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(2f * Mathf.PI * 5.8f * t)), 1.6f);
+                    float whine = Mathf.Sin(2f * Mathf.PI * (210f + 40f * crank) * t) * .34f;
+                    float thump = Mathf.Sin(2f * Mathf.PI * 58f * t) * .48f;
+                    sample = (whine + thump) * (.35f + .65f * crank) * .72f;
+                }
+                else
+                {
+                    // Crisp ignition catch, smooth rev up, then warm idle fade-out.
+                    float r = (t - .34f) / (seconds - .34f);
+                    float rpm = r < .32f ? Mathf.Lerp(54f, 118f, r / .32f) : Mathf.Lerp(118f, 52f, (r - .32f) / .68f);
+                    phase += 2f * Mathf.PI * rpm / SampleRate;
+                    float purr = Mathf.Sin(phase) * .56f + Mathf.Sin(phase * 2f) * .30f + Mathf.Sin(phase * 3f) * .14f;
+                    float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                    lp = lp * .90f + noise * .10f;
+                    float env = Mathf.Min(1f, r * 14f) * Mathf.Clamp01((1f - r) * 1.45f);
+                    sample = (purr * .82f + lp * .22f) * env;
+                }
+                data[i] = Mathf.Clamp(sample, -1f, 1f);
+            }
+            var clip = AudioClip.Create("Healthy engine startup rev", count, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        static AudioClip BuildToolDrop()
+        {
+            const float seconds = .11f;
+            int count = Mathf.RoundToInt(SampleRate * seconds);
+            var data = new float[count];
+            var rng = new System.Random(6204);
+            float lp = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)SampleRate;
+                float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * .82f + noise * .18f;
+                float ring = Mathf.Sin(2f * Mathf.PI * 1180f * t) * .38f + Mathf.Sin(2f * Mathf.PI * 1890f * t) * .22f;
+                float thud = Mathf.Sin(2f * Mathf.PI * 165f * t) * .52f;
+                float env = Mathf.Exp(-t * 42f);
+                data[i] = Mathf.Clamp((ring * Mathf.Exp(-t * 28f) + thud + lp * .38f) * env, -1f, 1f);
+            }
+            var clip = AudioClip.Create("Tool floor clank", count, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        static AudioClip BuildForcePull()
+        {
+            const float seconds = .18f;
+            int count = Mathf.RoundToInt(SampleRate * seconds);
+            var data = new float[count];
+            var rng = new System.Random(3907);
+            float phase = 0f, lp = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float u = i / (float)count;
+                float freq = Mathf.Lerp(320f, 940f, u * u);
+                phase += 2f * Mathf.PI * freq / SampleRate;
+                float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * .86f + noise * .14f;
+                float env = Mathf.Sin(u * Mathf.PI) * .72f;
+                data[i] = Mathf.Clamp((Mathf.Sin(phase) * .52f + lp * .34f) * env, -1f, 1f);
+            }
+            var clip = AudioClip.Create("Force pull whoosh", count, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
         void OnDestroy()
         {
             if (current == this) current = null;
@@ -254,6 +534,16 @@ namespace CarRepair
             if (uiClickClip) Destroy(uiClickClip);
             if (milestoneClip) Destroy(milestoneClip);
             if (fanfareClip) Destroy(fanfareClip);
+            if (newOrderClip) Destroy(newOrderClip);
+            if (purchaseClip) Destroy(purchaseClip);
+            if (shutterClip) Destroy(shutterClip);
+            if (ratchetClip) Destroy(ratchetClip);
+            if (hoodClunkClip) Destroy(hoodClunkClip);
+            if (coolantClip) Destroy(coolantClip);
+            if (engineArrivalClip) Destroy(engineArrivalClip);
+            if (engineHealthyClip) Destroy(engineHealthyClip);
+            if (toolDropClip) Destroy(toolDropClip);
+            if (forcePullClip) Destroy(forcePullClip);
             if (particleMaterial) Destroy(particleMaterial);
         }
     }
