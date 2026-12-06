@@ -33,7 +33,11 @@ namespace CarRepair
         const float MinimumWalkStepSquared=1e-12f;
         Quaternion torso;
         Vector3 landing, facing;
-        bool landed, alignedTrackedHead, focused = true, appPaused, headsetOff, snapReady;
+        Vector3 seatEyeTarget, seatForwardTarget;
+        bool landed, alignedTrackedHead, focused = true, appPaused, headsetOff, snapReady, stickExitArmed;
+        float stickExitTimer;
+        public bool IsSeatedInCabin { get; private set; }
+        public System.Action StickBackExitSeat { get; set; }
         Coroutine transit;
         Material fade;
         GameObject curtain;
@@ -150,6 +154,7 @@ namespace CarRepair
         internal void Travel(Vector3 floorPoint,Vector3 horizontalForward,System.Action onAligned)
         {
             if (!Head) return;
+            IsSeatedInCabin = false;
             WorkshopGrab.RecallAllDropped();
             landing = floorPoint;
             facing = Vector3.ProjectOnPlane(horizontalForward,Vector3.up).normalized;
@@ -163,6 +168,73 @@ namespace CarRepair
                 onAligned?.Invoke();
             }
             else transit = StartCoroutine(Transition(onAligned));
+        }
+
+        /// <summary>
+        /// Comfortably seats the VR player inside the car's driver/passenger cabin using a brief fade curtain,
+        /// aligning the player's actual eye height to the vehicle's natural driver eye point regardless of real height.
+        /// </summary>
+        public void EnterSeat(Vector3 eyeWorldTarget, Vector3 horizontalForward, System.Action onSeated = null)
+        {
+            if (!Head) return;
+            seatEyeTarget = eyeWorldTarget;
+            seatForwardTarget = Vector3.ProjectOnPlane(horizontalForward, Vector3.up).normalized;
+            if (seatForwardTarget.sqrMagnitude < .001f) seatForwardTarget = Vector3.forward;
+            IsSeatedInCabin = true;
+            stickExitArmed = false;
+            stickExitTimer = 0f;
+            if (transit != null) StopCoroutine(transit);
+            GateInputs();
+            transit = StartCoroutine(SeatTransition(true, onSeated));
+        }
+
+        /// <summary>Exits the seated cabin view back to a clean standing position beside the open door.</summary>
+        public void ExitSeat(Vector3 standFloorPos, Vector3 standForward, System.Action onExited = null)
+        {
+            if (!Head) return;
+            landing = standFloorPos;
+            facing = Vector3.ProjectOnPlane(standForward, Vector3.up).normalized;
+            if (facing.sqrMagnitude < .001f) facing = Vector3.forward;
+            IsSeatedInCabin = false;
+            if (transit != null) StopCoroutine(transit);
+            GateInputs();
+            transit = StartCoroutine(SeatTransition(false, onExited));
+        }
+
+        public void ClearSeatImmediate() => IsSeatedInCabin = false;
+
+        IEnumerator SeatTransition(bool entering, System.Action onDone)
+        {
+            curtain.SetActive(true);
+            for (float t = 0; t < .09f; t += Time.unscaledDeltaTime)
+            {
+                fade.color = new Color(0, 0, 0, Mathf.Clamp01(t / .09f));
+                yield return null;
+            }
+            fade.color = Color.black;
+            if (entering) AlignSeated();
+            else Align();
+            onDone?.Invoke();
+            yield return null;
+            for (float t = 0; t < .12f; t += Time.unscaledDeltaTime)
+            {
+                fade.color = new Color(0, 0, 0, 1f - Mathf.Clamp01(t / .12f));
+                yield return null;
+            }
+            curtain.SetActive(false);
+            transit = null;
+            GateInputs();
+        }
+
+        void AlignSeated()
+        {
+            if (Vector3.ProjectOnPlane(Head.forward, Vector3.up).sqrMagnitude > .0001f)
+                rig.MatchOriginUpCameraForward(Vector3.up, seatForwardTarget);
+            rig.MoveCameraToWorldLocation(seatEyeTarget);
+            if (!UnityEngine.XR.XRSettings.isDeviceActive)
+                Head.rotation = Quaternion.LookRotation((seatForwardTarget + Vector3.down * .22f).normalized, Vector3.up);
+            torso = Quaternion.LookRotation(seatForwardTarget, Vector3.up);
+            if (belt) belt.Follow(Head, landing.y, torso);
         }
 
         IEnumerator Transition(System.Action onAligned)
@@ -270,9 +342,29 @@ namespace CarRepair
                 return;
             }
             Vector2 axes = right.Stick;
-            bool aroundSedan=shift.ActiveJob is FirstSedanJob &&
-                shift.Station==ServiceStation.Hood && shift.View==WorkshopShift.Page.Work;
-            if (aroundSedan && left.Tracked && !left.Gated && !PanelOpen)
+            if (IsSeatedInCabin && !PanelOpen)
+            {
+                float backY = Mathf.Min(left.Tracked && !left.Gated ? left.Stick.y : 0f,
+                                        right.Tracked && !right.Gated ? right.Stick.y : 0f);
+                if (backY > -.32f)
+                {
+                    stickExitArmed = true;
+                    stickExitTimer = 0f;
+                }
+                else if (stickExitArmed && backY < -.70f)
+                {
+                    stickExitTimer += Time.unscaledDeltaTime;
+                    if (stickExitTimer >= .09f)
+                    {
+                        stickExitArmed = false;
+                        stickExitTimer = 0f;
+                        StickBackExitSeat?.Invoke();
+                        return;
+                    }
+                }
+            }
+            bool canWalk = !IsSeatedInCabin && shift.ActiveJob && shift.View == WorkshopShift.Page.Work && shift.Station != ServiceStation.Desk;
+            if (canWalk && left.Tracked && !left.Gated && !PanelOpen)
                 WalkAroundCar(left.Stick);
             else walkSpeed=0;
             if (!right.Tracked || right.Gated || PanelOpen)
@@ -346,16 +438,18 @@ namespace CarRepair
             for (int pass=0;pass<2 && step.sqrMagnitude>MinimumWalkStepSquared;pass++)
             {
                 var first=shift.ActiveJob as FirstSedanJob;
+                var bodyAccess=!first && shift.ActiveJob ? shift.ActiveJob.GetComponent<AshfordBodyAccess>() : null;
                 var feet=lower+moved;
                 var head=upper+moved;
                 if(first) step=first.AllowWalkEscape(feet,head,radius,step);
+                else if(bodyAccess) step=bodyAccess.AllowWalkEscape(feet,head,radius,step);
                 if(step.sqrMagnitude<=MinimumWalkStepSquared) break;
                 // Universal overlap escape: if the player's physical head/body slightly entered ANY
                 // solid collider (parts cart, workbench, lift, wall, etc.), block only deeper inward
                 // travel and let the player slide along or freely back out — never freeze locomotion.
                 activeWalkOverlaps.Clear();
                 int overlapCount=Physics.OverlapCapsuleNonAlloc(feet,head,radius,walkOverlaps,
-                    first ? ~WorkshopToolSurface.Mask : Physics.AllLayers,QueryTriggerInteraction.Ignore);
+                    (first || bodyAccess) ? ~WorkshopToolSurface.Mask : Physics.AllLayers,QueryTriggerInteraction.Ignore);
                 for (int o=0;o<overlapCount;o++)
                 {
                     var col=walkOverlaps[o];
@@ -372,7 +466,8 @@ namespace CarRepair
                     else
                     {
                         Vector3 mid=(feet+head)*.5f;
-                        Vector3 closest=col.ClosestPoint(mid);
+                        bool supportsClosest=!(col is MeshCollider meshCol) || meshCol.convex;
+                        Vector3 closest=supportsClosest ? col.ClosestPoint(mid) : col.bounds.ClosestPoint(mid);
                         Vector3 away=Vector3.ProjectOnPlane(mid-closest,Vector3.up);
                         if (away.sqrMagnitude<1e-6f) away=Vector3.ProjectOnPlane(mid-col.bounds.center,Vector3.up);
                         if (away.sqrMagnitude>1e-6f)
@@ -397,11 +492,13 @@ namespace CarRepair
                         var shape=hit.collider;
                         if (!shape || shape==workshopFloor || shape.transform.IsChildOf(rig.transform) ||
                             shape.transform.IsChildOf(shift.transform) || shape.transform.IsChildOf(transform)) continue;
-                        if (doorsOnly && !first.IsDoorWalkProxy(shape)) continue;
+                        if (doorsOnly && ((first && !first.IsDoorWalkProxy(shape)) || (bodyAccess && !bodyAccess.IsDoorWalkProxy(shape)))) continue;
                         if (activeWalkOverlaps.Contains(shape)) continue;
                         // A real sidestep or a moving door can put the tracked capsule inside a
                         // proxy. The escape constraint above handles this contact, not the cast.
                         if(first && (doorsOnly || shape==first.ChassisWalkProxy) &&
+                            TryWalkEscape((BoxCollider)shape,feet,head,radius,out _)) continue;
+                        if(bodyAccess && (doorsOnly || shape==bodyAccess.ChassisWalkProxy) &&
                             TryWalkEscape((BoxCollider)shape,feet,head,radius,out _)) continue;
                         if (shape.attachedRigidbody && shape.attachedRigidbody.TryGetComponent<WorkshopGrab>(out _)) continue;
                         var horizontal=Vector3.ProjectOnPlane(hit.normal,Vector3.up).normalized;
@@ -414,8 +511,8 @@ namespace CarRepair
                 }
                 // Detailed wash/tool meshes must not trap walking; the chassis and
                 // swinging door proxies define player clearance independently.
-                Sweep(first ? ~WorkshopToolSurface.Mask : Physics.AllLayers,QueryTriggerInteraction.Ignore,false);
-                if(first) Sweep(1<<WorkshopToolSurface.Layer,QueryTriggerInteraction.Collide,true);
+                Sweep((first || bodyAccess) ? ~WorkshopToolSurface.Mask : Physics.AllLayers,QueryTriggerInteraction.Ignore,false);
+                if(first || bodyAccess) Sweep(1<<WorkshopToolSurface.Layer,QueryTriggerInteraction.Collide,true);
                 moved+=direction*allowed;
                 if (normal==Vector3.zero) break;
                 step=Vector3.ProjectOnPlane(direction*(length-allowed),normal);
@@ -578,11 +675,9 @@ namespace CarRepair
 
         internal Vector3 WaistPosition(float height)
         {
-            if (shift.ActiveJob is FirstSedanJob)
-                return new Vector3(Head.position.x,height,Head.position.z);
-            // Leaning over the hood moves the head much farther than the hips.
-            Vector3 lean=Vector3.ProjectOnPlane(Head.position-landing,Vector3.up);
-            return new Vector3(landing.x,height,landing.z)+Vector3.ClampMagnitude(lean,.10f);
+            // Follow the player's actual head XZ across all 3 vehicles so room-scale steps
+            // never leave the tool belt stranded beside the cart or lift; FitPocket keeps it clear of benches/cars.
+            return new Vector3(Head.position.x,height,Head.position.z);
         }
 
         readonly RaycastHit[] pocketHits=new RaycastHit[48];

@@ -164,13 +164,12 @@ namespace CarRepair
 
         void BuildBayPerimeterGrounding()
         {
-            // 4 high-visibility safety bollards outside the yellow bay perimeter (clear of car, cart, wash rack, lift).
+            // 3 perimeter safety bollards set wide at the far bay corners (well clear of the service desk, cart, wash rack & walk path).
             Vector3[] corners =
             {
-                new Vector3(-2.55f, 0f, 3.45f),
-                new Vector3(2.55f, 0f, 3.45f),
-                new Vector3(-2.55f, 0f, -3.15f),
-                new Vector3(2.55f, 0f, -3.15f)
+                new Vector3(-3.65f, 0f, 3.85f),
+                new Vector3(3.65f, 0f, 3.85f),
+                new Vector3(3.65f, 0f, -3.55f)
             };
             foreach (var c in corners)
             {

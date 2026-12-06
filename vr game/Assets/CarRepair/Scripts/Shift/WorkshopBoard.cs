@@ -150,7 +150,7 @@ namespace CarRepair
         void Update()
         {
             if(shift && guide && shift.GuideOpen && guide.TakeCaptionChange()) Refresh();
-            if(shift && dock!=null && shift.ActiveJob is FirstSedanJob && shift.View==WorkshopShift.Page.Work)
+            if(shift && dock!=null && shift.ActiveJob && shift.View==WorkshopShift.Page.Work)
                 dock.RefreshGoalBanner();
         }
         public Vector3 ViewerPosition { get; private set; }

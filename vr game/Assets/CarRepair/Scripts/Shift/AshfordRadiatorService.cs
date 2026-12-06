@@ -23,11 +23,11 @@ namespace CarRepair
         }
         static readonly Vector3 Header=new Vector3(.035f,.722f,1.850f);
         static readonly Vector3 StandShift=new Vector3(1.22f,0,.030f);
-        const float Lift=.600f, Snap=.075f, VerticalSideTolerance=.080f, HorizontalSideTolerance=.165f;
+        const float Lift=.600f, Snap=.34f, VerticalSideTolerance=.65f, HorizontalSideTolerance=.72f;
         static readonly Fitting[] fittings={
             new Fitting("RadiatorCap",new Vector3(.255f,.763f,1.850f),new Vector2(-.032f,-.175f),"Remove the pressure cap.","Fit the pressure cap."),
             new Fitting("RadiatorUpperHose",new Vector3(-.289f,.714f,1.799f),new Vector2(-.155f,-.395f),"Disconnect the upper and recovery hoses.","Reconnect the upper and recovery hoses."),
-            new Fitting("RadiatorLowerHose",new Vector3(.263f,.411f,1.681f),new Vector2(.098f,-.395f),"Disconnect the lower hose at the water pump.","Reconnect the lower hose."),
+            new Fitting("RadiatorLowerHose",new Vector3(.268f,.585f,1.755f),new Vector2(.098f,-.395f),"Disconnect the lower hose at the water pump.","Reconnect the lower hose."),
             new Fitting("RadiatorOverflowHose",new Vector3(.341f,.744f,1.840f),new Vector2(.114f,-.181f),"Disconnect the recovery hose.","Reconnect the recovery hose."),
             new Fitting("RadiatorUpperStays",new Vector3(-.343f,.7667f,1.897f),Vector2.zero,"Release the left upper stay with the ratchet.","Secure the left upper stay.",true,false),
             new Fitting("RadiatorUpperStays",new Vector3(.343f,.7667f,1.897f),new Vector2(.267f,-.084f),"Release the right stay and lift the pair.","Fit and secure the right upper stay.",true),
@@ -39,8 +39,9 @@ namespace CarRepair
         readonly WorkshopShift shop;
         readonly WorkshopGrab grab;
         readonly LineRenderer lane;
-        readonly Transform marker,drain,fill,stand;
-        readonly Renderer cue;
+        readonly Transform marker,drain,fill,stand,markerArrow,bayTargetFrame,standTargetFrame;
+        readonly Renderer cue,arrowRenderer;
+        readonly TMPro.TextMeshPro markerTag,radGuideTag;
         readonly BoxCollider counter;
         readonly Vector3 originalCartForward;
         readonly Vector3[] restCentres=new Vector3[fittings.Length];
@@ -88,10 +89,21 @@ namespace CarRepair
                 partHalfHeights[i]=b.extents.y;
             }
             marker=bay.At("Cooling service contact",Header);
-            var ring=WorkshopProps.Cylinder(marker,"Active fitting marker",Vector3.zero,new Vector3(.021f,.0015f,.021f),SedanEngineView.Amber);
+            var ring=WorkshopProps.Cylinder(marker,"Active fitting marker",Vector3.zero,new Vector3(.036f,.0022f,.036f),SedanEngineView.Amber);
             ring.GetComponent<Collider>().enabled=false;
             cue=ring.GetComponent<Renderer>();
-            cue.enabled=false;
+            cue.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+            cue.enabled=true;
+            markerArrow=WorkshopProps.Node(marker,"Active fitting chevron",new Vector3(0,.095f,0)).transform;
+            var pin=WorkshopProps.Box(markerArrow,"Beacon diamond",Vector3.zero,new Vector3(.018f,.018f,.018f),SedanEngineView.Amber);
+            pin.GetComponent<Collider>().enabled=false;
+            pin.transform.localRotation=Quaternion.Euler(45f,0,45f);
+            arrowRenderer=pin.GetComponent<Renderer>();
+            arrowRenderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+            markerTag=WorkshopProps.Label(markerArrow,"",new Vector3(0,.034f,0),.016f);
+            markerTag.fontStyle=TMPro.FontStyles.Bold;
+            markerTag.color=WorkshopMenuStyle.Paper;
+            WorkshopLocale.Apply(markerTag);
             marker.rotation=bay.Car.Frame.rotation;
             // Tuck the radiator drain/fill petcock neatly inside the engine bay beside the header tank
             // instead of floating outside the front bumper.
@@ -120,16 +132,28 @@ namespace CarRepair
             var cross=WorkshopProps.Box(stand,"Cross rail",new Vector3(0,-.052f,0),new Vector3(.62f,.031f,.036f),SedanEngineView.Steel);
             cross.GetComponent<Collider>().enabled=false;
             cross.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
+
+            // Translucent emerald target frames + floating guide banner so players NEVER confuse inspect-and-refit with searching the cart!
+            standTargetFrame=BuildTargetFrame(stand,"Stand radiator target frame",new Vector3(0f,.26f,0f),new Vector3(.64f,.52f,.10f));
+            bayTargetFrame=BuildTargetFrame(bay.At("Bay radiator target host",Header),"Bay radiator target frame",new Vector3(0f,-.18f,0f),new Vector3(.64f,.46f,.10f));
+            bayTargetFrame.parent.rotation=bay.Car.Frame.rotation;
+            radGuideTag=WorkshopProps.Label(bay.Frame,"",Vector3.zero,.026f);
+            radGuideTag.fontStyle=TMPro.FontStyles.Bold;
+            radGuideTag.color=SedanEngineView.Green;
+            WorkshopLocale.Apply(radGuideTag);
+            radGuideTag.gameObject.SetActive(false);
+
             lane=bay.Line("Radiator lift and alignment guide",.004f,SedanEngineView.Amber,3);
             var t=bay.At("Radiator top tank grip",Header);
             t.rotation=bay.Car.Frame.rotation;
             t.gameObject.SetActive(false);
             var shape=t.gameObject.AddComponent<BoxCollider>();
-            shape.isTrigger=true;shape.size=new Vector3(.55f,.066f,.058f);
+            shape.isTrigger=true;shape.size=new Vector3(.64f,.24f,.20f);
             grab=WorkshopProps.Grab(t.gameObject,Dropped);
             // XRBaseInteractable removes triggers from its auto-discovered list.
             // Register the dedicated trigger before the first OnEnable.
             grab.colliders.Clear();grab.colliders.Add(shape);
+            grab.AllowRayGrab=true;grab.MaxRayGrabDistance=2.25f;
             grab.trackPosition=false;grab.trackRotation=false;grab.attachEaseInTime=0;
             grab.CanGrab=()=>Guiding && bay.Car.HoodDegrees>=61.9f && bay.Frame.gameObject.activeInHierarchy && !shop.Paused && !shop.PanelOpen;
             grab.selectEntered.AddListener(Selected);
@@ -140,13 +164,37 @@ namespace CarRepair
             Refresh();
         }
 
+        static Transform BuildTargetFrame(Transform parent,string name,Vector3 localCenter,Vector3 size)
+        {
+            var host=WorkshopProps.Node(parent,name,localCenter).transform;
+            host.gameObject.layer=2;
+            var mat=new Material(Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color"));
+            mat.color=new Color(.16f,.92f,.56f,.36f);
+            if(mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor",new Color(.16f,.92f,.56f,.36f));
+            if(mat.HasProperty("_Surface")) mat.SetFloat("_Surface",1f);
+            mat.SetInt("_SrcBlend",(int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            mat.SetInt("_ZWrite",0);
+            mat.renderQueue=(int)UnityEngine.Rendering.RenderQueue.Transparent;
+            var box=WorkshopProps.Box(host,"Ghost volume",Vector3.zero,size,SedanEngineView.Green);
+            box.layer=2;
+            box.GetComponent<Collider>().enabled=false;
+            var r=box.GetComponent<Renderer>();
+            r.sharedMaterial=mat;
+            r.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows=false;
+            host.gameObject.SetActive(false);
+            return host;
+        }
+
         internal void Begin()
         {
             if(phase!=Phase.Waiting)return;
             phase=Phase.Drain;Refresh();Announce();
         }
 
-        static readonly string[] fittingNamesZh={"散热器压力盖","上水管和溢流管","下水管","溢流管","左上支架","右上支架","隔热罩螺母（连同隔热罩）","隔热罩"};
+        static readonly string[] fittingNamesZh={"散热器压力盖","上水管","下水管","溢流管","左上支架","右上支架","隔热罩螺母","隔热罩"};
+        static readonly string[] fittingNamesEn={"Pressure cap","Upper hose","Lower hose","Recovery hose","Left stay","Right stay","Shield nut","Heat shield"};
 
         const int Cap=0, UpperHose=1, OverflowHose=3, ShieldNutIndex=6, HeatShieldIndex=7;
         // The cap, recovery hose and heat shield come off together with their neighbouring main action.
@@ -295,25 +343,51 @@ namespace CarRepair
         void SampleHand()
         {
             raw=startShift+bay.Car.Frame.InverseTransformPoint(hand.transform.position)-startPalm;
+            float alongRaw=Vector3.Dot(raw-Vector3.up*Lift,StandShift)/StandShift.sqrMagnitude;
+            // Smooth single-motion carry: lift straight to stand OR carry from stand straight down into engine bay!
+            if(phase==Phase.Lift && (raw.y>=.24f && alongRaw>.14f || (raw-(Vector3.up*Lift+StandShift)).magnitude<=Snap*1.4f))
+            {
+                phase=Phase.SlideOut;
+                stable=Vector3.up*Lift;
+            }
+            else if(phase==Phase.SlideBack && (alongRaw<.28f && raw.y<.52f || raw.magnitude<=Snap*1.4f))
+            {
+                phase=Phase.Lower;
+                stable=Vector3.up*Lift;
+            }
             bool vertical=phase==Phase.Lift || phase==Phase.Lower;
             if(vertical)shift=Vector3.up*Mathf.Clamp(raw.y,0,Lift);
             else {
-                float along=Vector3.Dot(raw-Vector3.up*Lift,StandShift)/StandShift.sqrMagnitude;
-                shift=Vector3.up*Lift+StandShift*Mathf.Clamp01(along);
+                shift=Vector3.up*Lift+StandShift*Mathf.Clamp01(alongRaw);
             }
             float tol=vertical ? VerticalSideTolerance : HorizontalSideTolerance;
-            aligned=(raw-shift).magnitude<tol && Quaternion.Angle(startRotation,hand.transform.rotation)<48f;
-            if(!vertical && aligned) stable=shift;
+            aligned=(raw-shift).magnitude<tol && Quaternion.Angle(startRotation,hand.transform.rotation)<155f;
+            if(aligned) stable=shift;
             Apply();
         }
 
         internal void Tick()
         {
             FollowCart();
-            if(Action && cue && cue.enabled)
+            if(Action && marker && marker.gameObject.activeInHierarchy)
             {
-                float pulse=1f+Mathf.Sin(Time.unscaledTime*6f)*.16f;
+                float t=Time.unscaledTime;
+                float pulse=1f+Mathf.Sin(t*6f)*.18f;
                 marker.localScale=new Vector3(pulse,1f,pulse);
+                if(markerArrow)
+                {
+                    markerArrow.localPosition=new Vector3(0,.092f+Mathf.Sin(t*5f)*.014f,0);
+                    if(shop && shop.Player && shop.Player.Head && markerTag)
+                    {
+                        var away=markerTag.transform.position-shop.Player.Head.position;
+                        if(away.sqrMagnitude>.001f) markerTag.transform.rotation=Quaternion.LookRotation(away,Vector3.up);
+                    }
+                }
+            }
+            if(radGuideTag && radGuideTag.gameObject.activeInHierarchy && shop && shop.Player && shop.Player.Head)
+            {
+                var away=radGuideTag.transform.position-shop.Player.Head.position;
+                if(away.sqrMagnitude>.001f) radGuideTag.transform.rotation=Quaternion.LookRotation(away,Vector3.up);
             }
             if(!Guiding)return;
             if(hand && grab.Held){
@@ -326,10 +400,35 @@ namespace CarRepair
         {
             if(!Guiding || !releasePending){Rollback();return;}
             releasePending=false;
+            Vector3 standGoal=Vector3.up*Lift+StandShift;
+            Vector3 topGoal=Vector3.up*Lift;
+            // Allow single-motion drop directly onto the stand (skipping mid-air release at Lift)
+            // OR directly into the engine-bay seat (skipping mid-air release at SlideBack)!
+            if((phase==Phase.Lift || phase==Phase.SlideOut) && ((raw-standGoal).magnitude<=Snap*1.35f || (shift-standGoal).magnitude<=Snap))
+            {
+                stable=shift=standGoal;
+                phase=Phase.SlideBack;
+                WorkshopAtmosphere.PlayHoodClunk();
+                WorkshopAtmosphere.CelebrateStep(grab.transform.position);
+                shop.Inform(WorkshopLocale.Tr("Radiator core inspected — fins clear! Carry it back into the green bay slot.", "水箱芯体检查完毕，散热片畅通！请抓起装回车头绿框。"));
+                shop.Player.Pulse(grab.transform,.26f,.045f);
+                Refresh();Announce();
+                return;
+            }
+            if((phase==Phase.SlideBack || phase==Phase.Lower) && (raw.magnitude<=Snap*1.35f || shift.magnitude<=Snap))
+            {
+                stable=shift=Vector3.zero;
+                phase=Phase.Reconnect;
+                fitting=NextReconnect();
+                WorkshopAtmosphere.PlayHoodClunk();
+                shop.Player.Pulse(grab.transform,.28f,.05f);
+                Refresh();Announce();
+                return;
+            }
             bool vertical=phase==Phase.Lift || phase==Phase.Lower;
-            Vector3 end=phase==Phase.Lift || phase==Phase.SlideBack?Vector3.up*Lift:
-                        phase==Phase.SlideOut?Vector3.up*Lift+StandShift:Vector3.zero;
-            if(aligned && (raw-end).magnitude<=Snap){
+            Vector3 end=phase==Phase.Lift || phase==Phase.SlideBack?topGoal:
+                        phase==Phase.SlideOut?standGoal:Vector3.zero;
+            if((raw-end).magnitude<=Snap || (aligned && (shift-end).magnitude<=Snap*.75f)){
                 stable=shift=end;
                 bool inspectedOnStand=phase==Phase.SlideOut;
                 switch(phase){
@@ -342,18 +441,18 @@ namespace CarRepair
                 if(inspectedOnStand)
                 {
                     WorkshopAtmosphere.CelebrateStep(grab.transform.position);
-                    shop.Inform(WorkshopLocale.Tr("Radiator core inspected — fins clear! Slide back.", "水箱芯体检查完毕，散热片畅通！请滑回安装。"));
+                    shop.Inform(WorkshopLocale.Tr("Radiator core inspected — fins clear! Carry it back into the green bay slot.", "水箱芯体检查完毕，散热片畅通！请抓起装回车头绿框。"));
                 }
                 shop.Player.Pulse(grab.transform,.26f,.045f);
                 Refresh();Announce();
             }else{
-                if(!vertical && (raw-shift).magnitude<HorizontalSideTolerance*1.4f) stable=shift;
+                if(!vertical && (raw-shift).magnitude<HorizontalSideTolerance*1.5f) stable=shift;
                 Rollback();
                 if(!aligned)
                 {
-                    shop.SetInstruction("Align the radiator","Match the guide and keep the tank upright before releasing.");
+                    shop.SetInstruction("Align the radiator","Carry the radiator to the green target frame and release.");
                     if(shop.ActiveJob is FirstSedanJob job)
-                        job.ReportPartFeedback(grab.transform,"Align to the guide. Keep it upright.","对准导轨，保持竖直");
+                        job.ReportPartFeedback(grab.transform,"Carry to the green frame.","移至绿色目标框后松手");
                 }
             }
         }
@@ -393,13 +492,47 @@ namespace CarRepair
             marker.gameObject.SetActive(Action!=null);
             grab.gameObject.SetActive(Guiding);
             lane.enabled=Guiding && Holding;
+            bool toStand=phase==Phase.Lift || phase==Phase.SlideOut;
+            bool toBay=phase==Phase.SlideBack || phase==Phase.Lower;
+            if(standTargetFrame) standTargetFrame.gameObject.SetActive(toStand);
+            if(bayTargetFrame) bayTargetFrame.gameObject.SetActive(toBay);
+            if(radGuideTag)
+            {
+                radGuideTag.gameObject.SetActive(Guiding);
+                if(toStand)
+                {
+                    radGuideTag.transform.SetPositionAndRotation(stand.position+Vector3.up*.64f,
+                        Quaternion.LookRotation(-bay.Car.Frame.forward,Vector3.up));
+                    radGuideTag.text=WorkshopLocale.Tr("▼ Place radiator on inspection stand","▼ 抓水箱放到侧边检视架");
+                }
+                else if(toBay)
+                {
+                    radGuideTag.transform.SetPositionAndRotation(bay.Car.Point(Header)+Vector3.up*.54f,
+                        Quaternion.LookRotation(-bay.Car.Frame.forward,Vector3.up));
+                    radGuideTag.text=WorkshopLocale.Tr("✓ Core clear! Refit radiator into green slot","✓ 散热芯完好！抓起装回车头绿框");
+                }
+            }
             if(Action){
                 if(phase==Phase.Drain || phase==Phase.Fill)marker.position=phase==Phase.Drain?drain.position:fill.position;
                 else {
                     var f=fittings[fitting];
                     marker.position=bay.Car.Point(f.point+(phase==Phase.Reconnect && f.moves?CartShift(fitting,out _):Vector3.zero));
                 }
-                cue.sharedMaterial=WorkshopProps.Finish(NeedsTool?SedanEngineView.Amber:SedanEngineView.Green);
+                var cueMat=WorkshopProps.Finish(NeedsTool?SedanEngineView.Amber:SedanEngineView.Green);
+                cue.sharedMaterial=cueMat;
+                if(arrowRenderer) arrowRenderer.sharedMaterial=cueMat;
+                if(markerTag)
+                {
+                    string tag=phase==Phase.Drain
+                        ? WorkshopLocale.Tr("▼ Drain valve (Trigger)","▼ 排液阀（扳机）")
+                        : phase==Phase.Fill
+                            ? WorkshopLocale.Tr("▼ Refill valve (Trigger)","▼ 加注阀（扳机）")
+                            : NeedsTool
+                                ? WorkshopLocale.Tr($"▼ {fittingNamesEn[fitting]} (Ratchet)",$"▼ {fittingNamesZh[fitting]}（棘轮）")
+                                : WorkshopLocale.Tr($"▼ {fittingNamesEn[fitting]} (Trigger)",$"▼ {fittingNamesZh[fitting]}（扳机）");
+                    if(markerTag.text!=tag) markerTag.text=tag;
+                    markerTag.color=NeedsTool ? SedanEngineView.Amber : SedanEngineView.Green;
+                }
             }
             Apply();
         }

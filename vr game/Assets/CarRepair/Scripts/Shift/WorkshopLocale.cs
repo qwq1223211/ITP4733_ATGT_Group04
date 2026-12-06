@@ -42,7 +42,9 @@ namespace CarRepair
             if(fallbacks==null) font.fallbackFontAssetTable=fallbacks=new List<TMP_FontAsset>();
             fallbacks.RemoveAll(asset=>!asset);
             if(!fallbacks.Contains(cjk)) fallbacks.Add(cjk);
-            if(!label.font) label.font=font;
+            // Assigning label.font on an inactive TMP before its Awake() runs crashes TextMeshPro.LoadFontAsset().
+            // Once activated, TMP automatically loads TMP_Settings.defaultFontAsset which now contains the CJK fallback.
+            if(!label.font && label.gameObject.activeInHierarchy) label.font=font;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]

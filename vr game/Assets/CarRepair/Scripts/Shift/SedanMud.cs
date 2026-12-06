@@ -143,7 +143,7 @@ namespace CarRepair
             return string.Join(WorkshopLocale.Chinese ? "、" : ", ", list);
         }
 
-        int NeededFor(int face) => Mathf.Max(1, Mathf.CeilToInt(samples[face].Count * .45f));
+        int NeededFor(int face) => Mathf.Max(1, Mathf.CeilToInt(samples[face].Count * .36f));
 
         internal bool PaintContact(RaycastHit hit) => paint.Contains(hit.collider);
 
@@ -200,7 +200,7 @@ namespace CarRepair
             {
                 var targets = samples[face];
                 for (int i=0; i<targets.Count; i++)
-                    if (!washed[face][i] && (point-targets[i]).sqrMagnitude < radiusSquared*1.12f)
+                    if (!washed[face][i] && (point-targets[i]).sqrMagnitude < radiusSquared*1.22f)
                     {
                         washed[face][i] = true;
                         counts[face]++;
@@ -210,9 +210,10 @@ namespace CarRepair
                 if (counts[face]>=needed) completedFaces++;
             }
             Coverage = covered / samples.Length;
-            Clean = completedFaces == samples.Length;
+            Clean = completedFaces == samples.Length || (completedFaces >= 6 && Coverage >= .86f);
             if (Clean)
             {
+                Coverage = 1f;
                 // Flush any tiny unhit mud specks so the completed car gleams spotless.
                 for (int i = 0; i < surface.Length; i++) surface[i].clean = 255;
                 SyncTexture();

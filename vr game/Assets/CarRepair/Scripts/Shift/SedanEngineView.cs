@@ -26,6 +26,7 @@ namespace CarRepair
         Light bayLight;
         ParticleSystem steamFx, burstFx;
         Material fxMat;
+        Texture2D fxTex;
         static readonly Vector3 socketPoint=new Vector3(-.457f,.791f,1.897f);
         static readonly Vector3 looseOffset=new Vector3(.093f,0,-.013f);
         readonly Quaternion elementRotation;
@@ -195,11 +196,39 @@ namespace CarRepair
 
         void BuildDiagnosticFx()
         {
-            var shader = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Universal Render Pipeline/Unlit");
+            // Build a smooth radial soft-circle alpha sprite so steam & dust render as wispy puffs, never solid squares.
+            const int size = 64;
+            fxTex = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = "Soft diagnostic puff", wrapMode = TextureWrapMode.Clamp };
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float ny = (y + .5f) / size * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float nx = (x + .5f) / size * 2f - 1f;
+                    float r = Mathf.Sqrt(nx * nx + ny * ny);
+                    float a = Mathf.Pow(Mathf.Clamp01(1f - r), 2.15f);
+                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(a * 255f));
+                }
+            }
+            fxTex.SetPixels32(pixels);
+            fxTex.Apply(false, true);
+
+            var shader = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Sprites/Default");
             if (shader)
             {
                 fxMat = new Material(shader) { name = "Engine bay diagnostic particle" };
-                fxMat.SetColor("_BaseColor", Color.white);
+                if (fxMat.HasProperty("_BaseColor")) fxMat.SetColor("_BaseColor", Color.white);
+                if (fxMat.HasProperty("_Color")) fxMat.SetColor("_Color", Color.white);
+                if (fxMat.HasProperty("_BaseMap")) fxMat.SetTexture("_BaseMap", fxTex);
+                if (fxMat.HasProperty("_MainTex")) fxMat.SetTexture("_MainTex", fxTex);
+                if (fxMat.HasProperty("_Surface")) fxMat.SetFloat("_Surface", 1f);
+                if (fxMat.HasProperty("_Blend")) fxMat.SetFloat("_Blend", 0f);
+                if (fxMat.HasProperty("_SrcBlend")) fxMat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                if (fxMat.HasProperty("_DstBlend")) fxMat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                if (fxMat.HasProperty("_ZWrite")) fxMat.SetFloat("_ZWrite", 0f);
+                fxMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                fxMat.renderQueue = 3000;
             }
             var steamNode = At("Radiator overheat steam", new Vector3(.255f, .795f, 1.850f));
             steamFx = steamNode.gameObject.AddComponent<ParticleSystem>();
@@ -207,14 +236,22 @@ namespace CarRepair
             var sm = steamFx.main;
             sm.playOnAwake = false;
             sm.simulationSpace = ParticleSystemSimulationSpace.World;
-            sm.startLifetime = new ParticleSystem.MinMaxCurve(.65f, 1.15f);
-            sm.startSpeed = new ParticleSystem.MinMaxCurve(.14f, .28f);
-            sm.startSize = new ParticleSystem.MinMaxCurve(.024f, .052f);
-            sm.startColor = new Color(.92f, .96f, .98f, .30f);
-            sm.gravityModifier = -.06f;
+            sm.startLifetime = new ParticleSystem.MinMaxCurve(.75f, 1.25f);
+            sm.startSpeed = new ParticleSystem.MinMaxCurve(.12f, .24f);
+            sm.startSize = new ParticleSystem.MinMaxCurve(.036f, .072f);
+            sm.startColor = new Color(.94f, .97f, 1f, .24f);
+            sm.gravityModifier = -.05f;
             sm.maxParticles = 24;
-            var se = steamFx.emission; se.rateOverTime = 11f;
-            var ss = steamFx.shape; ss.shapeType = ParticleSystemShapeType.Cone; ss.radius = .018f; ss.angle = 18f;
+            var se = steamFx.emission; se.rateOverTime = 10f;
+            var ss = steamFx.shape; ss.shapeType = ParticleSystemShapeType.Cone; ss.radius = .018f; ss.angle = 20f;
+            var sSize = steamFx.sizeOverLifetime; sSize.enabled = true;
+            sSize.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, .55f, 1f, 1.55f));
+            var sCol = steamFx.colorOverLifetime; sCol.enabled = true;
+            var steamGrad = new Gradient();
+            steamGrad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, .22f), new GradientAlphaKey(0f, 1f) });
+            sCol.color = new ParticleSystem.MinMaxGradient(steamGrad);
             steamNode.rotation = Quaternion.LookRotation(Vector3.up);
             var sr = steamFx.GetComponent<ParticleSystemRenderer>();
             sr.sharedMaterial = fxMat ? fxMat : Finish(Color.white);
@@ -227,13 +264,19 @@ namespace CarRepair
             bm.playOnAwake = false;
             bm.loop = false;
             bm.simulationSpace = ParticleSystemSimulationSpace.World;
-            bm.startLifetime = new ParticleSystem.MinMaxCurve(.28f, .55f);
-            bm.startSpeed = new ParticleSystem.MinMaxCurve(.25f, .75f);
-            bm.startSize = new ParticleSystem.MinMaxCurve(.012f, .026f);
-            bm.gravityModifier = .45f;
+            bm.startLifetime = new ParticleSystem.MinMaxCurve(.30f, .58f);
+            bm.startSpeed = new ParticleSystem.MinMaxCurve(.24f, .68f);
+            bm.startSize = new ParticleSystem.MinMaxCurve(.020f, .042f);
+            bm.gravityModifier = .42f;
             bm.maxParticles = 40;
             var be = burstFx.emission; be.enabled = false;
             var bs = burstFx.shape; bs.shapeType = ParticleSystemShapeType.Sphere; bs.radius = .035f;
+            var bCol = burstFx.colorOverLifetime; bCol.enabled = true;
+            var burstGrad = new Gradient();
+            burstGrad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f) });
+            bCol.color = new ParticleSystem.MinMaxGradient(burstGrad);
             var br = burstFx.GetComponent<ParticleSystemRenderer>();
             br.sharedMaterial = fxMat ? fxMat : Finish(Color.white);
             br.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -418,6 +461,7 @@ namespace CarRepair
             if(glowMesh)Object.Destroy(glowMesh);
             if(glowFinish)Object.Destroy(glowFinish);
             if(fxMat)Object.Destroy(fxMat);
+            if(fxTex)Object.Destroy(fxTex);
             if(Car && Dirty) {
                 Dirty.GetComponent<Renderer>().SetPropertyBlock(null);
                 Car.Pose("AirFilter",Vector3.zero,Vector3.up,0,Vector3.zero);

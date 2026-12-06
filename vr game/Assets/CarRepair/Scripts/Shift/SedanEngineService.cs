@@ -341,7 +341,7 @@ namespace CarRepair
             seatedContact.RequestLocalSeat(bay.SeatedTool,loosen);
             var up=bay.Car.Frame.up;
             bool aligned=seatedContact.IsLocallySeated(bay.SeatedTool) &&
-                Vector3.Dot(tip.up,up)>.62f;
+                Vector3.Dot(tip.up,up)>.30f;
             if(!aligned) wristStroke.Reset();
             var axis=bay.Car.Frame.InverseTransformDirection(tip.right);
             if(axis.x*axis.x+axis.z*axis.z<.12f) { aligned=false; wristStroke.Reset(); }
@@ -516,7 +516,7 @@ namespace CarRepair
             }
             else if(released && carried==Part.Used)
             {
-                done=extracted && InDeposit(carriedPiece.position);
+                done=extracted && (InDeposit(carriedPiece.position) || PartPlacementHelper.IsNearCartOrBin(shop,carriedPiece.position));
                 if(done)
                 {
                     dirtyRemoved=true;
@@ -609,7 +609,8 @@ namespace CarRepair
                 Vector3 from=close ? palm : ray.origin;
                 Vector3 path=center-from;
                 float clearance=path.magnitude-radius;
-                if(clearance>0 && Physics.Raycast(from,path.normalized,out var obstruction,clearance,
+                // Do not let body/fender tool-surface proxies self-occlude recessed cooling hoses or drain/fill valves!
+                if(part!=Part.Cooling && clearance>0 && Physics.Raycast(from,path.normalized,out var obstruction,clearance,
                     WorkshopToolSurface.Mask,QueryTriggerInteraction.Collide) && WorkshopToolSurface.Contains(obstruction.collider)) return;
                 score=s; best=part; point=center; isNear=close; bestFitting=candidate;
             }
@@ -623,7 +624,7 @@ namespace CarRepair
                 var palmAttach=hand.Input.GetAttachTransform(tool);
                 var attachRotation=Quaternion.Inverse(tool.transform.rotation)*attach.rotation;
                 var aimRotation=palmAttach.rotation*Quaternion.Inverse(attachRotation);
-                if(Vector3.Dot(aimRotation*Vector3.up,bay.Car.Frame.up)>.62f)
+                if(Vector3.Dot(aimRotation*Vector3.up,bay.Car.Frame.up)>.30f)
                 {
                     Vector3 tip=palmAttach.position+aimRotation*tool.transform.InverseTransformVector(socket.position-attach.position);
                     Vector3 restOffset=bay.Car.Frame.up*.008f;

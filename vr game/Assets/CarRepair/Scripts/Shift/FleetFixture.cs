@@ -24,9 +24,19 @@ namespace CarRepair
 
         protected void LateUpdate()
         {
-            var target=shift && !shift.Paused && !shift.PanelOpen ? HintAnchor : null;
+            // Match Car #1's discovery flow: let the player explore and diagnose faults physically inside
+            // the vehicle without spoiling every step; show the floating target tag only when help is requested (X/A or Show me).
+            var target=shift && !shift.Paused && !shift.PanelOpen && shift.ShowingHint ? HintAnchor : null;
             var head=shift && shift.Player ? shift.Player.Head : null;
             if (!target || !head)
+            {
+                if (actionSign) actionSign.gameObject.SetActive(false);
+                return;
+            }
+            // Hide the floating action tag when either hand is right over the target so it never obscures buttons.
+            bool handNear = (shift.Player.LeftHand && Vector3.Distance(shift.Player.LeftHand.position, target.position) < .11f) ||
+                (shift.Player.RightHand && Vector3.Distance(shift.Player.RightHand.position, target.position) < .11f);
+            if (handNear)
             {
                 if (actionSign) actionSign.gameObject.SetActive(false);
                 return;
@@ -34,18 +44,29 @@ namespace CarRepair
             if (!actionSign)
             {
                 actionSign=Own(transform,"Part action",Vector3.zero);
-                var plate=Box(actionSign,"Action plate",Vector3.zero,V(.235f,.045f,.003f),Iron);
+                var plate=Box(actionSign,"Action plate",Vector3.zero,V(.178f,.032f,.003f),WorkshopMenuStyle.Inset);
+                plate.layer=2;
                 plate.GetComponent<Collider>().enabled=false;
-                var marker=Box(actionSign,"Target marker",V(0,-.025f,0),V(.011f,.011f,.003f),Amber);
+                plate.GetComponent<Renderer>().shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+                var accent=Box(actionSign,"Action bar",V(0,.0155f,-.001f),V(.178f,.003f,.003f),WorkshopMenuStyle.TealAccent);
+                accent.layer=2;
+                accent.GetComponent<Collider>().enabled=false;
+                accent.GetComponent<Renderer>().shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+                var marker=Box(actionSign,"Target marker",V(0,-.019f,0),V(.009f,.009f,.003f),Amber);
+                marker.layer=2;
                 marker.transform.localRotation=Quaternion.Euler(0,0,45);
                 marker.GetComponent<Collider>().enabled=false;
-                actionText=Text(actionSign,"",V(0,0,-.0025f),.023f);
+                marker.GetComponent<Renderer>().shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+                actionText=Text(actionSign,"",V(0,-.001f,-.0025f),.017f);
+                actionText.fontStyle=FontStyles.Bold;
+                actionText.color=WorkshopMenuStyle.Paper;
                 WorkshopLocale.Apply(actionText);
             }
             actionSign.gameObject.SetActive(true);
             var forward=target.position-head.position;
             if (forward.sqrMagnitude<.0001f) return;
-            actionSign.position=target.position+Vector3.up*.078f-forward.normalized*.065f;
+            // Hover cleanly ABOVE the control (no forward intrusion toward face/hand) so it never blocks clicking.
+            actionSign.position=target.position+Vector3.up*.112f-forward.normalized*.012f;
             actionSign.rotation=Quaternion.LookRotation(actionSign.position-head.position,Vector3.up);
             SetLocalizedText(actionText,WorkshopMenuText.Display(ActionText(target)));
         }

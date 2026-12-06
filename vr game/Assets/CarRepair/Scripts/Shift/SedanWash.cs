@@ -32,7 +32,7 @@ namespace CarRepair
         TextMeshPro label, hoodSign, gunMeter;
         float nextRinse, nextHaptic;
         bool available = true;
-        bool turboWash;
+        bool turboWash, celebratedClean;
 
         internal void ApplyUpgrades(ShiftRun run)
         {
@@ -190,11 +190,11 @@ namespace CarRepair
             var frame=item.transform;
             WorkshopToolModels.BuildWashGunVisuals(frame,true,out sprayTrigger,out nozzleRing,out handleTail);
             Nozzle=Anchor(frame,"Jet origin",new Vector3(0,.057f,.289f));
-            gunMeter=WorkshopProps.Label(frame,"",new Vector3(0,.108f,.032f),.018f);
+            gunMeter=WorkshopProps.Label(frame,"",new Vector3(0,.116f,.032f),.024f);
             gunMeter.transform.localRotation=Quaternion.Euler(18f,0,0);
+            gunMeter.fontStyle=FontStyles.Bold;
             gunMeter.color=new Color32(158,228,213,255);
             gunMeter.enabled=false;
-            WorkshopLocale.Apply(gunMeter);
             PackFixedMeshes(frame,sprayTrigger,nozzleRing ? nozzleRing.transform : null);
             gun=WorkshopProps.Grab(item,ReleaseGun);
             gun.ReturnHome=ReturnGun;
@@ -203,6 +203,7 @@ namespace CarRepair
             gun.colliders.Clear();
             gun.colliders.Add(grip);
             item.SetActive(true);
+            WorkshopLocale.Apply(gunMeter);
             gun.useDynamicAttach=false;
             WorkshopToolContact.InstallSprayer(gun,shop.Player);
             ReturnGun(gun);
@@ -385,7 +386,14 @@ namespace CarRepair
             if (Time.unscaledTime<nextRinse) return;
             nextRinse=Time.unscaledTime+(turboWash ? .028f : .048f);
             float rinseRadius=turboWash ? Mathf.Clamp(.30f+.12f*reach,.30f,.68f) : Mathf.Clamp(.225f+.095f*reach,.225f,.52f);
+            bool wasClean=Clean;
             if (mud.PaintContact(contact)) mud.Rinse(contact,rinseRadius);
+            if (!wasClean && Clean && !celebratedClean)
+            {
+                celebratedClean=true;
+                WorkshopAtmosphere.CelebrateStep(contact.point);
+                hand.Pulse(.34f,.07f);
+            }
         }
 
         void StopSpray()

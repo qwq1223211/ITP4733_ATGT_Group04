@@ -18,8 +18,11 @@ namespace CarRepair
         static void ResetDroppedRegistry() => droppedItems.Clear();
 
         public Func<bool> CanGrab { get; set; }
+        public string LockedPrompt { get; set; }
         public Action<WorkshopGrab> Released { get; set; }
         public Action<WorkshopGrab> ReturnHome { get; set; }
+        public bool AllowRayGrab { get; set; }
+        public float MaxRayGrabDistance { get; set; } = 1.65f;
         public bool Held => isSelected;
         public bool Dropped { get; private set; }
         public bool Pulling { get; private set; }
@@ -45,7 +48,8 @@ namespace CarRepair
 
         // Drop clank rate limiting, anti-stuck timer, and subtle floor pickup beacon.
         float nextClankTime, trappedTime;
-        Transform beacon;
+        Transform beacon, beaconDiamond;
+        TMPro.TextMeshPro beaconLabel;
 
         protected override void Awake()
         {
@@ -152,7 +156,7 @@ namespace CarRepair
 
         internal bool BeginForcePull(WorkshopHandInteractor hand, WorkshopPlayer player = null)
         {
-            if (!hand || !Dropped || isSelected || Pulling || !isActiveAndEnabled) return false;
+            if (!hand || (!Dropped && !AllowRayGrab) || isSelected || Pulling || !isActiveAndEnabled) return false;
             if (player) cachedPlayer = player;
             ClearDroppedState();
             Pulling = true;
@@ -205,9 +209,21 @@ namespace CarRepair
             if (!Dropped) return;
             if (beacon)
             {
-                float bob = .115f + Mathf.Sin(Time.unscaledTime * 4.2f) * .018f;
+                float bob = .155f + Mathf.Sin(Time.unscaledTime * 4.5f) * .022f;
                 beacon.position = transform.position + Vector3.up * bob;
-                beacon.rotation = Quaternion.Euler(0f, Time.unscaledTime * 95f, 0f);
+                if (beaconLabel)
+                {
+                    string pullTxt = WorkshopLocale.Tr("Grip · Pull", "侧握键 · 隔空吸回");
+                    if (beaconLabel.text != pullTxt) beaconLabel.text = pullTxt;
+                    if (!cachedPlayer) cachedPlayer = FindObjectOfType<WorkshopPlayer>();
+                    if (cachedPlayer && cachedPlayer.Head)
+                    {
+                        var away = beaconLabel.transform.position - cachedPlayer.Head.position;
+                        if (away.sqrMagnitude > .001f)
+                            beaconLabel.transform.rotation = Quaternion.LookRotation(away, Vector3.up);
+                    }
+                }
+                if (beaconDiamond) beaconDiamond.localRotation = Quaternion.Euler(45f, Time.unscaledTime * 110f, 45f);
             }
             if (!cachedPlayer) cachedPlayer = FindObjectOfType<WorkshopPlayer>();
             if (cachedPlayer && cachedPlayer.TryKeepDroppedToolSafe(transform.position, out var safePos))
@@ -278,16 +294,30 @@ namespace CarRepair
         {
             if (show && !beacon)
             {
-                var host = WorkshopProps.Node(null, "Dropped tool beacon", transform.position + Vector3.up * .12f);
+                var host = WorkshopProps.Node(null, "Dropped tool beacon", transform.position + Vector3.up * .16f);
                 host.layer = 2;
-                var ring = WorkshopProps.Box(host.transform, "Beacon diamond", Vector3.zero, new Vector3(.026f, .026f, .026f), WorkshopMenuStyle.TealAccent);
+                var ring = WorkshopProps.Box(host.transform, "Beacon diamond", Vector3.zero, new Vector3(.036f, .036f, .036f), WorkshopMenuStyle.TealAccent);
                 ring.layer = 2;
                 var col = ring.GetComponent<Collider>();
                 if (col) { col.enabled = false; Destroy(col); }
                 ring.transform.localRotation = Quaternion.Euler(45f, 0f, 45f);
+                beaconDiamond = ring.transform;
                 var r = ring.GetComponent<Renderer>();
+                r.sharedMaterial = WorkshopToolModels.LedLens(true);
                 r.shadowCastingMode = ShadowCastingMode.Off;
                 r.receiveShadows = false;
+                var stem = WorkshopProps.Box(host.transform, "Beacon stem", new Vector3(0f, -.058f, 0f), new Vector3(.004f, .085f, .004f), WorkshopMenuStyle.TealAccent);
+                stem.layer = 2;
+                var scol = stem.GetComponent<Collider>();
+                if (scol) { scol.enabled = false; Destroy(scol); }
+                var sr = stem.GetComponent<Renderer>();
+                sr.sharedMaterial = WorkshopToolModels.AnodizedCyan;
+                sr.shadowCastingMode = ShadowCastingMode.Off;
+                sr.receiveShadows = false;
+                beaconLabel = WorkshopProps.Label(host.transform, WorkshopLocale.Tr("Grip · Pull", "侧握键 · 隔空吸回"), new Vector3(0f, .046f, 0f), .017f);
+                beaconLabel.fontStyle = TMPro.FontStyles.Bold;
+                beaconLabel.color = new Color32(158, 242, 232, 255);
+                WorkshopLocale.Apply(beaconLabel);
                 beacon = host.transform;
             }
             if (beacon) beacon.gameObject.SetActive(show);
@@ -306,9 +336,16 @@ namespace CarRepair
             pendingRelease = false;
             CancelForcePull();
             ClearDroppedState();
-            transform.SetParent(parent, true);
+            if (!partBody) partBody = GetComponent<Rigidbody>();
+            if (!partBody.isKinematic)
+            {
+                partBody.velocity = Vector3.zero;
+                partBody.angularVelocity = Vector3.zero;
+            }
+            partBody.isKinematic = true;
+            partBody.useGravity = false;
+            transform.SetParent(parent, false);
             transform.SetLocalPositionAndRotation(localPos, localRotation);
-            MoveTo(new Pose(transform.position, transform.rotation));
         }
 
         void MoveTo(Pose pose)

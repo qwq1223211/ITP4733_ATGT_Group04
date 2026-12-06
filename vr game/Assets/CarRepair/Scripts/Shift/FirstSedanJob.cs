@@ -59,14 +59,14 @@ namespace CarRepair
         };
         enum Latch { Primary, Safety, Unlatched }
         // With the approved hinge and slide, 1.15 degrees raises the front lift point by 22.45 mm.
-        const float PopAngle=1.15f, CabinPull=.020f, CatchPull=.016f, ClosePull=.095f, FullOpen=62f;
+        const float PopAngle=1.15f, CabinPull=.020f, CatchPull=.016f, FullOpen=62f;
         MechanicalGrip cabinGrip, catchGrip, lip;
+        WorkshopPushButton propRodCloseBtn, hoodRayToggleBtn;
         Transform cabinLever;
         Latch latch;
         PartAudio sound;
         Vector3 gripStart;
-        Transform operatingHand, refusedCloseHand;
-        bool refusedCloseReported;
+        Transform operatingHand;
         float hoodAngle, angleAtGrip, support, lockedRattle;
         bool popping, assisted, closing, verified, lockedTugged;
         AshfordFirstTicketGuidance guidance;
@@ -98,8 +98,9 @@ namespace CarRepair
             shop.Player.SetFirstSedanTools(true);
             sound=Car.GetComponent<PartAudio>();
             catchGrip=Handle("Hood safety catch",Car.Point(AshfordServiceCar.CatchTab),new Vector3(.13f,.055f,.085f));
-            lip=Handle("Hood leading edge",Car.HoodPoint(AshfordServiceCar.LiftGrip),new Vector3(.36f,.09f,.11f));
+            lip=Handle("Hood leading edge",Car.HoodPoint(AshfordServiceCar.LiftGrip),new Vector3(.48f,.15f,.15f));
             lip.gameObject.SetActive(true);
+            BuildErgonomicHoodCloseControls();
             Engine=Node(transform,"On-car engine service",Vector3.zero).AddComponent<SedanEngineService>();
             Engine.Build(shop);
             var wiperRoot=Node(transform,"Windscreen service",Vector3.zero);
@@ -121,6 +122,53 @@ namespace CarRepair
 
         public static bool IsWheelTrack(string item) => item=="Wheel track" ||
             item.StartsWith("Wheel track.",System.StringComparison.Ordinal);
+
+        void BuildErgonomicHoodCloseControls()
+        {
+            // 1) Chest-height HoodPropRod release (y ≈ 1.12m on right fender) — natural real-car way to close an open hood!
+            var propNode = Node(Car.Frame, "Hood prop rod close handle", new Vector3(.62f, 1.12f, 1.42f));
+            propNode.SetActive(false);
+            var propCol = propNode.AddComponent<BoxCollider>();
+            propCol.size = new Vector3(.15f, .38f, .18f);
+            propCol.isTrigger = true;
+            propRodCloseBtn = Button(propNode, TriggerCloseOrOpenHood);
+            propRodCloseBtn.MaxRayDistance = 2.5f;
+            propRodCloseBtn.PromptProvider = () => WorkshopLocale.Tr("Trigger · Stow prop rod & close hood", "扳机 · 收起撑杆关上前盖");
+            propRodCloseBtn.colliders.Clear();
+            propRodCloseBtn.colliders.Add(propCol);
+
+            // 2) Ray + touch quick toggle on the hood front lip so seated/shorter VR players never struggle with 1.88m height!
+            var rayNode = Node(lip.transform, "Hood front quick toggle", Vector3.zero);
+            rayNode.SetActive(false);
+            var rayCol = rayNode.AddComponent<BoxCollider>();
+            rayCol.size = new Vector3(.44f, .12f, .13f);
+            rayCol.isTrigger = true;
+            hoodRayToggleBtn = Button(rayNode, TriggerCloseOrOpenHood);
+            hoodRayToggleBtn.MaxRayDistance = 2.5f;
+            hoodRayToggleBtn.PromptProvider = () => HoodOpen
+                ? WorkshopLocale.Tr("Trigger · Close hood", "扳机 · 合上车前盖")
+                : WorkshopLocale.Tr("Trigger · Open hood", "扳机 · 抬起车前盖");
+            hoodRayToggleBtn.colliders.Clear();
+            hoodRayToggleBtn.colliders.Add(rayCol);
+            rayNode.SetActive(true);
+        }
+
+        void TriggerCloseOrOpenHood()
+        {
+            if (shop.PanelOpen || shop.Player.Suspended || Engine.BusyHands) return;
+            if (HoodOpen && !closing)
+            {
+                ClearPartFeedback(lip.transform);
+                Engine.Close();
+                operatingHand = null;
+                closing = true;
+            }
+            else if (!HoodOpen && latch == Latch.Unlatched && !assisted && !closing)
+            {
+                assisted = true;
+                WorkshopAtmosphere.PlayHoodClunk();
+            }
+        }
 
         void FitCabinLever()
         {
@@ -218,35 +266,21 @@ namespace CarRepair
             }
             if(shop.PanelOpen || shop.Player.Suspended)
             {
-                operatingHand=refusedCloseHand=null;
+                operatingHand=null;
                 Car.ReleaseCatch(0);
                 if(cabinLever && cabinGrip) cabinLever.position=cabinGrip.transform.position;
                 return;
             }
+            if (propRodCloseBtn && propRodCloseBtn.gameObject.activeSelf != (HoodOpen && !closing))
+                propRodCloseBtn.gameObject.SetActive(HoodOpen && !closing);
             if(HoodOpen && !closing)
             {
                 if(Engine.BusyHands || !lip.Read(shop.Player,out var palm))
-                { operatingHand=refusedCloseHand=null; return; }
-                if(!Engine.CanCloseHood)
-                {
-                    operatingHand=null;
-                    if(refusedCloseHand!=lip.Hand)
-                    {
-                        refusedCloseHand=lip.Hand;
-                        gripStart=palm;
-                        refusedCloseReported=false;
-                    }
-                    if(!refusedCloseReported && Vector3.Dot(palm-gripStart,Car.Frame.up)<=-ClosePull)
-                    {
-                        ReportPartFeedback(lip.transform,"Finish cooling service before closing.","完成冷却检修后再关盖");
-                        refusedCloseReported=true;
-                    }
-                    return;
-                }
-                refusedCloseHand=null;
+                { operatingHand=null; return; }
+                // Allow closing the hood at ANY time (e.g. to reach the windscreen wipers freely and re-open later!).
                 if(operatingHand!=lip.Hand)
                 { operatingHand=lip.Hand; gripStart=palm; }
-                if(Vector3.Dot(palm-gripStart,Car.Frame.up)>-ClosePull) return;
+                if(Vector3.Dot(palm-gripStart,Car.Frame.up)>-.055f) return;
                 ClearPartFeedback(lip.transform);
                 Engine.Close();
                 operatingHand=null;
@@ -383,7 +417,7 @@ namespace CarRepair
         void Update()
         {
             if(!shop || shop.ActiveJob!=this) return;
-            if(shop.Paused) { operatingHand=refusedCloseHand=null; return; }
+            if(shop.Paused) { operatingHand=null; return; }
             WorkHood();
             bool complete=Wash.Clean && Engine.Complete && Wiper.Complete;
             if(verified!=complete)

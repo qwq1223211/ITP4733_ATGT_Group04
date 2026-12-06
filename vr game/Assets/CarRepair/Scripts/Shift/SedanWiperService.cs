@@ -21,9 +21,10 @@ namespace CarRepair
         Transform pivot, mount, tray;
         BoxCollider cartCounter;
         WorkshopGrab worn, spare;
+        PartFitGhost bladeFitGhost;
         GameObject key, sweepKey;
         LineRenderer[] streaks;
-        TMPro.TextMeshPro newStockLabel, usedStockLabel;
+        TMPro.TextMeshPro newStockLabel, usedStockLabel, keyTag, sweepTag;
         Material streakInk;
         float checkedUntil;
         public bool Complete => step == Step.Done;
@@ -85,18 +86,41 @@ namespace CarRepair
             RefreshStockLabel();
             worn=Blade("Worn wiper blade",true);
             spare=Blade("Replacement wiper blade",false);
+            worn.AllowRayGrab=true; worn.MaxRayGrabDistance=2.15f;
+            spare.AllowRayGrab=true; spare.MaxRayGrabDistance=2.15f;
+            bladeFitGhost=new PartFitGhost(mount,spare.transform);
             DockOnCart(spare,0);
             worn.CanGrab=()=>step==Step.Remove && Working;
+            worn.LockedPrompt=WorkshopLocale.Tr("Trigger the orange button first to lift arm & unclip","先按橙键抬起雨刷臂并松开卡扣");
             spare.CanGrab=()=>step==Step.Fit && Working;
-            key=Box(transform,"Wiper control",Vector3.zero,new Vector3(.06f,.032f,.046f),Amber);
+            spare.LockedPrompt=WorkshopLocale.Tr("Remove the worn wiper blade from the glass first","请先拆下前挡风玻璃上的旧雨刷片");
+            key=Box(transform,"Wiper control",Vector3.zero,new Vector3(.085f,.046f,.068f),Amber);
             key.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
             key.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
-            Button(key,Operate);
-            sweepKey=Box(transform,"Wiper sweep test",Vector3.zero,new Vector3(.060f,.025f,.045f),TestBlue);
+            key.GetComponent<BoxCollider>().isTrigger=true;
+            var keyBtn=Button(key,Operate);
+            keyBtn.MaxRayDistance=2.5f;
+            keyBtn.PromptProvider=()=>step==Step.Lift
+                ? WorkshopLocale.Tr("Trigger · Lift wiper arm","扳机 · 抬起雨刷臂")
+                : step==Step.Clip
+                    ? WorkshopLocale.Tr("Trigger · Unclip blade latch","扳机 · 松开雨刷卡扣")
+                    : WorkshopLocale.Tr("Trigger · Lower wiper arm","扳机 · 放下雨刷臂");
+            keyTag=Label(transform,"",Vector3.zero,.015f);
+            keyTag.fontStyle=TMPro.FontStyles.Bold;
+            keyTag.color=Amber;
+            WorkshopLocale.Apply(keyTag);
+            sweepKey=Box(transform,"Wiper sweep test",Vector3.zero,new Vector3(.085f,.042f,.065f),TestBlue);
             sweepKey.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
             sweepKey.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.AnodizedTeal;
+            sweepKey.GetComponent<BoxCollider>().isTrigger=true;
             sweepKey.transform.SetPositionAndRotation(car.Point(new Vector3(.604f,1.026f,.818f)),car.Frame.rotation);
-            Button(sweepKey,Test);
+            var sweepBtn=Button(sweepKey,Test);
+            sweepBtn.MaxRayDistance=2.5f;
+            sweepBtn.PromptProvider=()=>WorkshopLocale.Tr("Trigger · Spray & test wipers","扳机 · 喷水试刮雨刷");
+            sweepTag=Label(transform,WorkshopLocale.Tr("Test sweep","试刮测试"),sweepKey.transform.position+Vector3.up*.055f,.015f);
+            sweepTag.fontStyle=TMPro.FontStyles.Bold;
+            sweepTag.color=TestBlue;
+            WorkshopLocale.Apply(sweepTag);
             BuildStreaks();
             Refresh();
         }
@@ -192,20 +216,21 @@ namespace CarRepair
             else if(step==Step.Fit)
             {
                 shop.RecordInstallAttempt();
-                float angle=Quaternion.Angle(part.transform.rotation,mount.rotation);
-                if(distance<.115f && (angle<55f || angle>125f))
+                if(distance<.24f)
                 {
                     spare.Dock(mount,Vector3.zero,Quaternion.identity);
                     ((FirstSedanJob)shop.ActiveJob).ClearPartFeedback(mount);
                     shop.Player.Pulse(mount,.28f,.05f);
                     step=Step.Lower;
                 }
-                else
+                else if(PartPlacementHelper.IsNearCartOrBin(shop,part.transform.position))
                 {
                     DockOnCart(spare,0);
-                    if(Working)
-                        ((FirstSedanJob)shop.ActiveJob).ReportPartFeedback(mount,
-                            "Blade returned. Align it with the clip.","雨刷片已归位。请对准卡扣。");
+                }
+                else
+                {
+                    spare.ReturnHome=_=>DockOnCart(spare,0);
+                    spare.DropFreely(shop.Player);
                 }
             }
             else
@@ -264,11 +289,48 @@ namespace CarRepair
             car.Pose("WiperCompanionArm",OtherSpindle,OtherAxis,angle,Vector3.zero);
             car.Pose("WiperCompanionBlade",OtherSpindle,OtherAxis,angle,Vector3.zero);
         }
+        void Update()
+        {
+            if (bladeFitGhost != null)
+                bladeFitGhost.Refresh(step == Step.Fit && spare && spare.Held, spare ? spare.transform.position : Vector3.zero, .24f);
+            if (shop && shop.Player && shop.Player.Head)
+            {
+                Vector3 headPos = shop.Player.Head.position;
+                if (keyTag && key && key.activeInHierarchy)
+                {
+                    Vector3 away = keyTag.transform.position - headPos;
+                    if (away.sqrMagnitude > .001f) keyTag.transform.rotation = Quaternion.LookRotation(away, Vector3.up);
+                }
+                if (sweepTag && sweepKey && sweepKey.activeInHierarchy)
+                {
+                    Vector3 away = sweepTag.transform.position - headPos;
+                    if (away.sqrMagnitude > .001f) sweepTag.transform.rotation = Quaternion.LookRotation(away, Vector3.up);
+                }
+            }
+        }
+
         void Refresh()
         {
-            key.SetActive(step==Step.Lift || step==Step.Clip || step==Step.Lower);
-            sweepKey.SetActive(step==Step.Lift || step==Step.Test);
+            bool showKey=step==Step.Lift || step==Step.Clip || step==Step.Lower;
+            bool showSweep=step==Step.Lift || step==Step.Test;
+            key.SetActive(showKey);
+            sweepKey.SetActive(showSweep);
             key.transform.position=mount.position+car.Frame.right*.038f+Vector3.up*.032f;
+            if (keyTag)
+            {
+                keyTag.gameObject.SetActive(showKey);
+                keyTag.transform.SetPositionAndRotation(key.transform.position+Vector3.up*.055f,
+                    Quaternion.LookRotation(-car.Frame.forward,Vector3.up));
+                keyTag.text = step == Step.Lift ? WorkshopLocale.Tr("Lift arm","抬起雨刷臂")
+                    : step == Step.Clip ? WorkshopLocale.Tr("Unclip blade","松开卡扣")
+                    : WorkshopLocale.Tr("Lower arm","放下雨刷臂");
+            }
+            if (sweepTag)
+            {
+                sweepTag.gameObject.SetActive(showSweep);
+                sweepTag.transform.SetPositionAndRotation(sweepKey.transform.position+Vector3.up*.055f,
+                    Quaternion.LookRotation(-car.Frame.forward,Vector3.up));
+            }
         }
         void OnDestroy()
         {

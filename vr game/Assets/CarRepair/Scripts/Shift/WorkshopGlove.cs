@@ -184,7 +184,8 @@ namespace CarRepair
         internal Transform Tool { get; set; }
         internal bool SprayGrip { get; set; }
         internal bool SprayPull { get; set; }
-        // The fingers curl around a bar across the palm. Follow the resolved tool pose,
+        internal bool RatchetGrip { get; set; }
+        // The fingers curl around a bar across the palm (Glove X axis). Follow the resolved tool pose,
         // including its physical stops, without moving the tracked interactor.
         void LateUpdate() => AlignGrip();
         void OnEnable() => Application.onBeforeRender += AlignGrip;
@@ -197,11 +198,28 @@ namespace CarRepair
                 transform.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
                 return;
             }
-            // Align the virtual wrist straight along the tool handle (thumb up, palm inward, tool forward)
-            // so the wash gun, ratchet and lamp all match the natural real-controller grip without 90-degree wrist twist.
-            var rotation = Tool.rotation * Quaternion.Euler(0,0,-90f*side);
-            var gripCenter = SprayGrip ? new Vector3(0,-.041f,.034f) : new Vector3(0,-.034f,.022f);
-            transform.SetPositionAndRotation(Tool.position - rotation*gripCenter,rotation);
+            // - SprayGrip (wash gun / inflator): vertical pistol handle (-Y) with index finger forward (+Z) -> roll -90*side around Z.
+            // - RatchetGrip (socket ratchet): handle runs along Tool Z, top pawl +Y, socket -Y -> yaw +90*side around Y so all 4 fingers
+            //   curl coaxially around the rubber grip cylinder and the thumb rests on top pointing toward the bolster/pawl!
+            // - Inspection lamp: cylindrical torch held forward (+Z) -> roll -90*side around Z with slight ergonomic grip wrap.
+            Quaternion rotation;
+            Vector3 gripCenter;
+            if (SprayGrip)
+            {
+                rotation = Tool.rotation * Quaternion.Euler(0f, 0f, -90f * side);
+                gripCenter = new Vector3(0f, -.041f, .034f);
+            }
+            else if (RatchetGrip)
+            {
+                rotation = Tool.rotation * Quaternion.Euler(0f, 90f * side, 0f);
+                gripCenter = new Vector3(0f, -.025f, .032f);
+            }
+            else
+            {
+                rotation = Tool.rotation * Quaternion.Euler(0f, 90f * side, 0f);
+                gripCenter = new Vector3(0f, -.028f, .038f);
+            }
+            transform.SetPositionAndRotation(Tool.position - rotation * gripCenter, rotation);
         }
 
         void OnDestroy()

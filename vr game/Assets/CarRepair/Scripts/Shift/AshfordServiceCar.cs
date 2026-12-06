@@ -21,12 +21,17 @@ namespace CarRepair
         public static readonly Vector3 HoodSlide = new Vector3(0, .008f, .100f);
         public static readonly Vector3 LiftGrip = new Vector3(0, .847f, 1.980f);
         public static readonly Vector3 CatchTab = new Vector3(.036f, .744f, 2.013f);
+        public static readonly Vector3 BootPivot = new Vector3(0f, 1.028f, -1.715f);
+        public static readonly Vector3 BootGrip = new Vector3(0f, .885f, -2.265f);
         static readonly Vector3 StayPivot = new Vector3(.620f, .848f, 1.060f);
         readonly Dictionary<string, Binding> bindings = new Dictionary<string, Binding>(StringComparer.Ordinal);
+        readonly List<Material> variantMaterials = new List<Material>();
         Transform bonnetLip;
         Mesh bonnetLipMesh,bonnetSealMesh;
         public Transform Frame => transform;
         public float HoodDegrees { get; private set; }
+        public float BootDegrees { get; private set; }
+        public bool HasPart(string group) => bindings.ContainsKey(group);
 
         internal void Bind(PartAudio sample)
         {
@@ -208,11 +213,67 @@ namespace CarRepair
             return part.transform;
         }
 
+        /// <summary>
+        /// Clones runtime AutomotiveAtlas coachwork/cabin finishes so Car #2 (Deep Emerald Executive)
+        /// and Car #3 (Pearl White Commercial Service) look unmistakably distinct while keeping full 255K-poly quality.
+        /// </summary>
+        public void ApplyTrimVariant(int ticketIndex)
+        {
+            if (ticketIndex <= 0) return;
+            // Coachwork_Base.png is classic burgundy red (~0.38, 0.15, 0.16); channel-balanced
+            // multipliers shift painted sheetmetal cleanly into British Racing Emerald (#2) and
+            // Commercial Fleet Glacier-Silver (#3) while keeping tyres, steel rims, bumpers,
+            // chrome handles, and mirrors 100% authentic (never neon-tinted!).
+            Color coachTint = ticketIndex == 1
+                ? new Color(.42f, 1.62f, 1.32f, 1f)   // Car #2: Rich British Racing Emerald Clearcoat
+                : new Color(.72f, 1.88f, 2.02f, 1f);  // Car #3: Commercial Fleet Metallic Glacier-Silver Finish
+            Color cabinTint = ticketIndex == 1
+                ? new Color(.92f, .94f, .96f, 1f)
+                : new Color(.86f, .88f, .90f, 1f);
+            var map = new Dictionary<Material, Material>();
+            foreach (var r in GetComponentsInChildren<MeshRenderer>(true))
+            {
+                var src = r.sharedMaterials;
+                if (src == null || src.Length == 0) continue;
+                string rn = r.name;
+                bool keepOriginalTrim = rn.StartsWith("Wheel", StringComparison.Ordinal) ||
+                    rn.Contains("Bumper") || rn.Contains("Handle") || rn.Contains("Mirror") ||
+                    rn.Contains("Grille") || rn.Contains("Wiper") || rn.Contains("Exhaust") ||
+                    rn.Contains("Plate") || rn.Contains("Lamp") || rn.Contains("Light");
+                bool touched = false;
+                var dst = new Material[src.Length];
+                for (int i = 0; i < src.Length; i++)
+                {
+                    var m = src[i];
+                    if (!m) continue;
+                    bool isCoach = !keepOriginalTrim && m.name.Contains("Coachwork");
+                    bool isCabin = m.name.Contains("Cabin");
+                    if (!isCoach && !isCabin) { dst[i] = m; continue; }
+                    if (!map.TryGetValue(m, out var clone))
+                    {
+                        clone = new Material(m) { name = m.name + $" (Ticket {ticketIndex + 1})" };
+                        if (clone.HasProperty("_BaseColor"))
+                            clone.SetColor("_BaseColor", isCoach ? coachTint : cabinTint);
+                        if (isCoach && clone.HasProperty("_ClearCoatSmoothness"))
+                            clone.SetFloat("_ClearCoatSmoothness", .96f);
+                        map[m] = clone;
+                        variantMaterials.Add(clone);
+                    }
+                    dst[i] = clone;
+                    touched = true;
+                }
+                if (touched) r.sharedMaterials = dst;
+            }
+        }
+
         void OnDestroy()
         {
             if(!Application.isPlaying) return;
             if(bonnetLipMesh) Destroy(bonnetLipMesh);
             if(bonnetSealMesh) Destroy(bonnetSealMesh);
+            for (int i = 0; i < variantMaterials.Count; i++)
+                if (variantMaterials[i]) Destroy(variantMaterials[i]);
+            variantMaterials.Clear();
         }
 
 #if UNITY_EDITOR
@@ -247,6 +308,16 @@ namespace CarRepair
             Pose("HoodRelease", CatchTab, Vector3.right, 0, Vector3.forward * (.025f * Mathf.Clamp01(fraction)));
         internal void SetStay(float fraction) =>
             Pose("HoodPropRod", StayPivot, Vector3.left, 69.3771433f * Mathf.Clamp01(fraction), Vector3.zero);
+
+        public Vector3 BootPoint(Vector3 closed) =>
+            Point(BootPivot + Quaternion.AngleAxis(BootDegrees, Vector3.right) * (closed - BootPivot));
+
+        internal void SetBoot(float degrees)
+        {
+            BootDegrees = Mathf.Clamp(degrees, 0f, 56f);
+            if (bindings.ContainsKey("BootMoving"))
+                Pose("BootMoving", BootPivot, Vector3.right, BootDegrees, Vector3.zero);
+        }
     }
 }
 
