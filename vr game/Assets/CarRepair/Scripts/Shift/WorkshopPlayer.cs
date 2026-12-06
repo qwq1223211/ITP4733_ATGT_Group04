@@ -23,7 +23,6 @@ namespace CarRepair
         int seatFrame=-10;
         internal Transform SeatedHead => !Suspended && !PanelOpen && Time.frameCount-seatFrame<=1 ? socketHead : null;
         internal void SeatRatchet(Transform head) { socketHead=head; seatFrame=Time.frameCount; }
-        WorkshopJob surfaceJob;
         BoxCollider sedanFootprint;
         Collider workshopFloor;
         readonly RaycastHit[] walkHits=new RaycastHit[48];
@@ -62,20 +61,18 @@ namespace CarRepair
         internal bool RatchetTrigger => belt && belt.TriggerHeld;
         internal Transform RatchetLever => belt ? belt.Lever : null;
         public bool Loosen => belt && belt.Loosen;
+        internal void SyncRatchetDirection(bool loosen) { if (belt) belt.SyncDirection(loosen); }
         public bool ToolsStowed => belt && belt.Stowed;
         public bool BusyHands => (left && left.HoldsPart) || (right && right.HoldsPart);
         public int TrackingEpoch { get; private set; }
         public Transform LeftHand => left ? left.transform : null;
         public Transform RightHand => right ? right.transform : null;
         public WorkshopHandInteractor RatchetHand => belt ? belt.RatchetHand : null;
-        public void SetFirstSedanTools(bool enabled) { if (belt) belt.SetFirstSedanTools(enabled); }
-        public void PlaceFirstRatchet(Transform tray) { if (belt) belt.PlaceFirstRatchet(tray); }
         internal void ApplyUpgrades(ShiftRun run) { if (belt) belt.ApplyUpgrades(run); }
         internal void UpdateSedanFootprint(Transform sedan) => sedanFootprint = sedan ? sedan.GetComponent<BoxCollider>() : null;
         internal bool Suspended => !focused || !displayFocused || appPaused || headsetOff || transit != null;
         internal bool PanelOpen => shift.PanelOpen || shift.Paused;
         internal bool MenuVisible => shift.MenuVisible;
-        internal bool ServicingFirstSedan => shift.ActiveJob is FirstSedanJob;
         internal bool ViewingStation => alignedTrackedHead && !Suspended && headset != null &&
             headset.isTracked.isPressed && (headset.trackingState.ReadValue() & 3) == 3;
 
@@ -110,6 +107,7 @@ namespace CarRepair
             right = MakeHand(space,"Right Controller",false);
             belt = WorkshopProps.Node(transform,"Tool holsters",Vector3.zero).AddComponent<WorkshopBelt>();
             belt.Setup(this);
+            WorkshopSettings.ApplyToPlayer(this);
             SocketFeedback=gameObject.AddComponent<WorkshopRatchetFeedback>();
             CreateCurtain();
             SubsystemManager.GetInstances(displays);
@@ -272,32 +270,22 @@ namespace CarRepair
                 rig.MatchOriginUpCameraForward(Vector3.up,facing);
             rig.MoveCameraToWorldLocation(landing + Vector3.up * physicalHeight);
             if (!hasHeadPose && !UnityEngine.XR.XRSettings.isDeviceActive)
-            {
-                // The desktop camera has no player to look down at the grille. Tracked eyes keep their own pitch.
-                var sedan=shift.ActiveJob as SedanMountJob;
-                Vector3 look=facing;
-                if (shift.Station==ServiceStation.Hood && sedan && !sedan.Opened && sedan.HoodTarget)
-                    look=sedan.HoodTarget.position+facing*.29f+Vector3.up*.08f-Head.position;
-                Head.rotation=Quaternion.LookRotation(look,Vector3.up);
-            }
+                Head.rotation=Quaternion.LookRotation(facing,Vector3.up);
             torso = Quaternion.LookRotation(facing,Vector3.up);
             if (belt) belt.Follow(Head,landing.y,torso);
+            Physics.SyncTransforms();
         }
 
         void Update()
         {
             if (!shift || !left || !right) return;
-            if (surfaceJob!=shift.ActiveJob)
-            {
-                surfaceJob=shift.ActiveJob;
-                WorkshopToolSurface.Fleet(shift);
-            }
             CheckPresence();
             if (landed && !alignedTrackedHead && headset != null && headset.isTracked.isPressed &&
                 (headset.trackingState.ReadValue() & 3) == 3)
             {
                 alignedTrackedHead = true;
                 Align();
+                shift.OnHeadAligned();
                 GateInputs();
             }
             if (ViewingStation && Head)
@@ -346,21 +334,29 @@ namespace CarRepair
             {
                 float backY = Mathf.Min(left.Tracked && !left.Gated ? left.Stick.y : 0f,
                                         right.Tracked && !right.Gated ? right.Stick.y : 0f);
-                if (backY > -.32f)
+                if (backY > -.35f)
                 {
                     stickExitArmed = true;
                     stickExitTimer = 0f;
                 }
-                else if (stickExitArmed && backY < -.70f)
+                else if (stickExitArmed && backY < -.78f)
                 {
+                    // Require a deliberate 0.45s hold so brushing the thumbstick in-cabin never ejects the player.
+                    float prevTimer = stickExitTimer;
                     stickExitTimer += Time.unscaledDeltaTime;
-                    if (stickExitTimer >= .09f)
+                    if (prevTimer < .15f && stickExitTimer >= .15f)
+                        (left.Stick.y <= right.Stick.y ? left : right).Pulse(.10f, .03f);
+                    if (stickExitTimer >= .45f)
                     {
                         stickExitArmed = false;
                         stickExitTimer = 0f;
                         StickBackExitSeat?.Invoke();
                         return;
                     }
+                }
+                else
+                {
+                    stickExitTimer = 0f;
                 }
             }
             bool canWalk = !IsSeatedInCabin && shift.ActiveJob && shift.View == WorkshopShift.Page.Work && shift.Station != ServiceStation.Desk;
@@ -372,10 +368,10 @@ namespace CarRepair
             if (SmoothTurn)
             {
                 float mag = Mathf.Abs(axes.x);
-                if (mag > .22f && mag > Mathf.Abs(axes.y) * .9f)
+                if (mag > .20f && mag > Mathf.Abs(axes.y) * .85f)
                 {
                     float dt = Mathf.Min(.05f, Time.unscaledDeltaTime);
-                    float speed = 95f * Mathf.Pow(Mathf.InverseLerp(.22f, 1f, Mathf.Min(mag, 1f)), 1.35f);
+                    float speed = 110f * Mathf.Pow(Mathf.InverseLerp(.20f, 1f, Mathf.Min(mag, 1f)), 1.15f);
                     RotateRig(Mathf.Sign(axes.x) * speed * dt);
                 }
             }
@@ -401,7 +397,7 @@ namespace CarRepair
 
         void WalkAroundCar(Vector2 stick)
         {
-            const float deadZone=.18f;
+            const float deadZone=.15f;
             float strength=Mathf.Min(stick.magnitude,1f);
             if (strength<=deadZone) { walkSpeed=0; return; }
             var forward=Vector3.ProjectOnPlane(Head.forward,Vector3.up);
@@ -409,9 +405,9 @@ namespace CarRepair
             Vector3 side=Vector3.Cross(Vector3.up,forward);
             Vector2 axis=stick.normalized;
             float dt=Mathf.Min(.05f,Time.unscaledDeltaTime);
-            float targetSpeed=1.15f*Mathf.Pow(Mathf.InverseLerp(deadZone,1f,strength),1.45f);
-            // Ramp into locomotion, but respond immediately to easing or releasing the stick.
-            walkSpeed=Mathf.Min(targetSpeed,walkSpeed+7.5f*dt);
+            float targetSpeed=1.75f*Mathf.Pow(Mathf.InverseLerp(deadZone,1f,strength),1.18f);
+            // Ramp into locomotion quickly, and stop cleanly on release.
+            walkSpeed=Mathf.Min(targetSpeed,walkSpeed+10.5f*dt);
             Vector3 step=(forward*axis.y+side*axis.x)*walkSpeed*dt;
             Vector3 eye=Head.position;
             Vector3 displacement=AllowedWalk(eye,step);
@@ -437,19 +433,14 @@ namespace CarRepair
             var moved=Vector3.zero;
             for (int pass=0;pass<2 && step.sqrMagnitude>MinimumWalkStepSquared;pass++)
             {
-                var first=shift.ActiveJob as FirstSedanJob;
-                var bodyAccess=!first && shift.ActiveJob ? shift.ActiveJob.GetComponent<AshfordBodyAccess>() : null;
+                var bodyAccess=shift.ActiveJob ? shift.ActiveJob.GetComponent<AshfordBodyAccess>() : null;
                 var feet=lower+moved;
                 var head=upper+moved;
-                if(first) step=first.AllowWalkEscape(feet,head,radius,step);
-                else if(bodyAccess) step=bodyAccess.AllowWalkEscape(feet,head,radius,step);
+                if(bodyAccess) step=bodyAccess.AllowWalkEscape(feet,head,radius,step);
                 if(step.sqrMagnitude<=MinimumWalkStepSquared) break;
-                // Universal overlap escape: if the player's physical head/body slightly entered ANY
-                // solid collider (parts cart, workbench, lift, wall, etc.), block only deeper inward
-                // travel and let the player slide along or freely back out — never freeze locomotion.
                 activeWalkOverlaps.Clear();
                 int overlapCount=Physics.OverlapCapsuleNonAlloc(feet,head,radius,walkOverlaps,
-                    (first || bodyAccess) ? ~WorkshopToolSurface.Mask : Physics.AllLayers,QueryTriggerInteraction.Ignore);
+                    bodyAccess ? ~WorkshopToolSurface.Mask : Physics.AllLayers,QueryTriggerInteraction.Ignore);
                 for (int o=0;o<overlapCount;o++)
                 {
                     var col=walkOverlaps[o];
@@ -492,12 +483,8 @@ namespace CarRepair
                         var shape=hit.collider;
                         if (!shape || shape==workshopFloor || shape.transform.IsChildOf(rig.transform) ||
                             shape.transform.IsChildOf(shift.transform) || shape.transform.IsChildOf(transform)) continue;
-                        if (doorsOnly && ((first && !first.IsDoorWalkProxy(shape)) || (bodyAccess && !bodyAccess.IsDoorWalkProxy(shape)))) continue;
+                        if (doorsOnly && bodyAccess && !bodyAccess.IsDoorWalkProxy(shape)) continue;
                         if (activeWalkOverlaps.Contains(shape)) continue;
-                        // A real sidestep or a moving door can put the tracked capsule inside a
-                        // proxy. The escape constraint above handles this contact, not the cast.
-                        if(first && (doorsOnly || shape==first.ChassisWalkProxy) &&
-                            TryWalkEscape((BoxCollider)shape,feet,head,radius,out _)) continue;
                         if(bodyAccess && (doorsOnly || shape==bodyAccess.ChassisWalkProxy) &&
                             TryWalkEscape((BoxCollider)shape,feet,head,radius,out _)) continue;
                         if (shape.attachedRigidbody && shape.attachedRigidbody.TryGetComponent<WorkshopGrab>(out _)) continue;
@@ -509,10 +496,8 @@ namespace CarRepair
                         normal=horizontal;
                     }
                 }
-                // Detailed wash/tool meshes must not trap walking; the chassis and
-                // swinging door proxies define player clearance independently.
-                Sweep((first || bodyAccess) ? ~WorkshopToolSurface.Mask : Physics.AllLayers,QueryTriggerInteraction.Ignore,false);
-                if(first || bodyAccess) Sweep(1<<WorkshopToolSurface.Layer,QueryTriggerInteraction.Collide,true);
+                Sweep(bodyAccess ? ~WorkshopToolSurface.Mask : Physics.AllLayers,QueryTriggerInteraction.Ignore,false);
+                if(bodyAccess) Sweep(1<<WorkshopToolSurface.Layer,QueryTriggerInteraction.Collide,true);
                 moved+=direction*allowed;
                 if (normal==Vector3.zero) break;
                 step=Vector3.ProjectOnPlane(direction*(length-allowed),normal);
@@ -646,9 +631,8 @@ namespace CarRepair
                     corrected = true;
                 }
             }
-            var carBox = (shift && shift.ActiveJob is FirstSedanJob first && first.ChassisWalkProxy)
-                ? first.ChassisWalkProxy
-                : sedanFootprint;
+            var bodyAcc = shift && shift.ActiveJob ? shift.ActiveJob.GetComponent<AshfordBodyAccess>() : null;
+            var carBox = bodyAcc && bodyAcc.ChassisWalkProxy ? bodyAcc.ChassisWalkProxy : sedanFootprint;
             if (carBox && carBox.enabled && carBox.gameObject.activeInHierarchy)
             {
                 var b = carBox.bounds;
@@ -723,7 +707,7 @@ namespace CarRepair
 
         Vector3 FitFenderPocket(Vector3 pocket)
         {
-            if (shift.ActiveJob is FirstSedanJob || !sedanFootprint || !shift.Sedan.gameObject.activeInHierarchy || shift.Station!=ServiceStation.Hood ||
+            if (!sedanFootprint || !shift.Sedan.gameObject.activeInHierarchy || shift.Station!=ServiceStation.Hood ||
                 Mathf.Abs(facing.x)<.65f) return pocket;
             var bounds=sedanFootprint.bounds;
             bool rightSide=landing.x>bounds.center.x;

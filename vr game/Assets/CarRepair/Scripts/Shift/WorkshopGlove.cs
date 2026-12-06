@@ -19,6 +19,17 @@ namespace CarRepair
             new Vector4(0,6,19,36),    // thumb
         };
         static readonly Vector4 WashTriggerAngles = new Vector4(25,38,37,0);
+        // Ergonomic cylindrical power grip tailored to the 32 mm vulcanized ratchet handle:
+        // all 4 fingers wrap cleanly around the barrel without clipping, while the thumb anchors
+        // along the upper-side ridge toward the bolster and pawl.
+        static readonly Vector4[] RatchetGripAngles =
+        {
+            new Vector4(40, 58, 42, -2), // index (firm wrap against bolster without tip clipping)
+            new Vector4(44, 62, 46,  0), // middle (longest digit wraps snugly around palm swell)
+            new Vector4(42, 59, 43,  1), // ring
+            new Vector4(26, 68, 52,  2), // little (knuckle sits 7 mm back: shallower MCP avoids clipping handle)
+            new Vector4( 6, 20, 24, 20), // thumb (rests cleanly along upper-outer handle surface toward bolster)
+        };
         readonly List<Vector3> vertices = new List<Vector3>();
         readonly List<BoneWeight> weights = new List<BoneWeight>();
         readonly List<int>[] faces = { new List<int>(), new List<int>(), new List<int>() };
@@ -160,22 +171,25 @@ namespace CarRepair
             }
             if (!skin.enabled) return;
             bool holdingWashGun = gripping && SprayGrip;
+            bool holdingRatchet = gripping && RatchetGrip;
             for (int d = 0; d < Digits; ++d)
             {
                 bool thumb = d == 4;
-                var washAngles = d == 0 && SprayPull ? WashTriggerAngles : WashGripAngles[d];
+                var customAngles = holdingWashGun
+                    ? (d == 0 && SprayPull ? WashTriggerAngles : WashGripAngles[d])
+                    : RatchetGripAngles[d];
                 for (int j = 0; j < Segments; ++j)
                 {
                     float degrees = 10 + j*5 + (thumb ? 0 : d*3);
                     if (pointing && d == 0) degrees = 2;
                     else if (pointing && d != 4) degrees = 45 + j*8;
-                    else if (holdingWashGun) degrees = washAngles[j];
+                    else if (holdingWashGun || holdingRatchet) degrees = customAngles[j];
                     else if (gripping)
                         degrees = pinch ? (d == 0 || thumb ? 34 + j*8 : 20 + j*7) : (thumb ? 32 + j*4 : 59 + j*7);
                     else if (thumb && thumbTouched || d == 0 && indexTouched) degrees += 12;
                     int joint=d*Segments+j;
                     bend[joint] = Mathf.MoveTowards(bend[joint], degrees, dt*630f);
-                    float opposition = j != 0 ? 0 : holdingWashGun ? washAngles.w * side : thumb && gripping ? 36f * side : 0;
+                    float opposition = j != 0 ? 0 : (holdingWashGun || holdingRatchet) ? customAngles.w * side : thumb && gripping ? 36f * side : 0;
                     joints[joint].localRotation = rest[joint] * Quaternion.Euler(bend[joint],opposition,0);
                 }
             }
@@ -212,12 +226,12 @@ namespace CarRepair
             else if (RatchetGrip)
             {
                 rotation = Tool.rotation * Quaternion.Euler(0f, 90f * side, 0f);
-                gripCenter = new Vector3(0f, -.025f, .032f);
+                gripCenter = new Vector3(0f, -.035f, .035f);
             }
             else
             {
-                rotation = Tool.rotation * Quaternion.Euler(0f, 90f * side, 0f);
-                gripCenter = new Vector3(0f, -.028f, .038f);
+                rotation = Tool.rotation * Quaternion.Euler(0f, 0f, -90f * side);
+                gripCenter = new Vector3(0f, -.032f, .034f);
             }
             transform.SetPositionAndRotation(Tool.position - rotation * gripCenter, rotation);
         }

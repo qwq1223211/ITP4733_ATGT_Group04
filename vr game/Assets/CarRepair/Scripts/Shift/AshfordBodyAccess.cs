@@ -14,7 +14,7 @@ namespace CarRepair
     /// </summary>
     public sealed class AshfordBodyAccess : MonoBehaviour
     {
-        const float FullHood = 62f;
+        const float FullHood = 78f;
         const float FullBoot = 56f;
 
         sealed class HingedDoor
@@ -29,7 +29,7 @@ namespace CarRepair
 
         AshfordServiceCar car;
         WorkshopShift shop;
-        readonly HingedDoor[] doors = new HingedDoor[2];
+        readonly HingedDoor[] doors = new HingedDoor[4];
 
         // Ray-targetable real seat cushions + doorway step-out floor mats (zero floating 3D buttons!)
         GameObject driverSeatTarget, passengerSeatTarget, driverExitMat, passengerExitMat;
@@ -72,7 +72,8 @@ namespace CarRepair
         public Action Changed;
 
         public void Build(AshfordServiceCar vehicle, WorkshopShift shift, bool enableHood,
-            bool enableCabinSeats = false, bool enableBoot = false, Action seatChangedCallback = null)
+            bool enableCabinSeats = false, bool enableBoot = false, Action seatChangedCallback = null,
+            bool enableRearDoors = false)
         {
             car = vehicle;
             shop = shift;
@@ -83,9 +84,14 @@ namespace CarRepair
 
             ChassisWalkProxy = car.GetComponent<BoxCollider>();
             car.FitBonnetLip();
-            car.Visible("HoodRelease", false);
+            if (car.HasPart("HoodRelease")) car.Visible("HoodRelease", false);
             BuildDoor(0, "DoorFL");
             BuildDoor(1, "DoorFR");
+            if (enableRearDoors)
+            {
+                BuildDoor(2, "DoorRL");
+                BuildDoor(3, "DoorRR");
+            }
             if (enableSeats) BuildRaySeatAndExitTargets();
             if (allowHood) BuildHoodControls();
             if (allowBoot) BuildBootControls();
@@ -93,19 +99,22 @@ namespace CarRepair
 
         void BuildDoor(int index, string doorName)
         {
+            if (!car.HasPart(doorName + "_OuterHandle")) return;
             var outerPart = car.Part(doorName + "_OuterHandle");
             var outerBounds = outerPart.GetComponent<Renderer>().bounds;
             var hit = Node(transform, doorName + " outer handle", Vector3.zero);
             hit.transform.SetPositionAndRotation(outerBounds.center, car.Frame.rotation);
             var col = hit.AddComponent<BoxCollider>();
-            col.size = new Vector3(.11f, .10f, .20f);
+            col.size = new Vector3(.15f, .13f, .24f);
             col.isTrigger = true;
             hit.SetActive(false);
             var outerBtn = Button(hit, () => ToggleDoor(index));
             outerBtn.MaxRayDistance = 2.4f;
+            outerBtn.AllowGripActivate = true;
+            outerBtn.AllowTouchActivate = false;
             outerBtn.PromptProvider = () => doors[index].Open
-                ? WorkshopLocale.Tr("Trigger · Close door", "扳机 · 关上车门")
-                : WorkshopLocale.Tr("Trigger · Open door", "扳机 · 拉开车门");
+                ? WorkshopLocale.Tr("Grip / Trigger · Close door", "侧握 / 扳机 · 关上车门")
+                : WorkshopLocale.Tr("Grip / Trigger · Open door", "侧握 / 扳机 · 拉开车门");
             outerBtn.colliders.Clear();
             outerBtn.colliders.Add(col);
             hit.SetActive(true);
@@ -120,7 +129,7 @@ namespace CarRepair
                 var inHit = Node(transform, doorName + " inner release", Vector3.zero);
                 inHit.transform.SetPositionAndRotation(innerBounds.center, car.Frame.rotation);
                 var inCol = inHit.AddComponent<BoxCollider>();
-                inCol.size = new Vector3(.12f, .12f, .18f);
+                inCol.size = new Vector3(.15f, .14f, .22f);
                 inCol.isTrigger = true;
                 inHit.SetActive(false);
                 innerBtn = Button(inHit, () =>
@@ -129,9 +138,11 @@ namespace CarRepair
                     else ToggleDoor(index);
                 });
                 innerBtn.MaxRayDistance = 2.6f;
+                innerBtn.AllowGripActivate = true;
+                innerBtn.AllowTouchActivate = false;
                 innerBtn.PromptProvider = () => IsSeated
-                    ? WorkshopLocale.Tr("Trigger · Pull handle to exit (or pull stick back)", "扳机 · 拉内门把手下车（或摇杆后拉）")
-                    : WorkshopLocale.Tr("Trigger · Door handle", "扳机 · 车门内拉手");
+                    ? WorkshopLocale.Tr("Grip / Trigger · Exit car (or hold stick back)", "侧握 / 扳机 · 拉门把手下车（或按住摇杆后拉）")
+                    : WorkshopLocale.Tr("Grip / Trigger · Door handle", "侧握 / 扳机 · 车门内拉手");
                 innerBtn.colliders.Clear();
                 innerBtn.colliders.Add(inCol);
                 inHit.SetActive(true);
@@ -160,9 +171,9 @@ namespace CarRepair
 
             // Invisible ray-collider fitted directly onto the real CabinSeats driver & passenger cushions!
             driverSeatTarget = BuildSeatCushionTarget("Driver seat ray target", new Vector3(-.38f, .55f, -.16f),
-                WorkshopLocale.Tr("Trigger · Sit in driver seat", "扳机 · 坐进驾驶座"), EnterDriverSeat, out driverSeatRing);
+                () => WorkshopLocale.Tr("Trigger · Sit in driver seat", "扳机 · 坐进驾驶座"), EnterDriverSeat, out driverSeatRing);
             passengerSeatTarget = BuildSeatCushionTarget("Passenger seat ray target", new Vector3(.38f, .55f, -.16f),
-                WorkshopLocale.Tr("Trigger · Sit in passenger seat", "扳机 · 坐进副驾驶"), EnterPassengerSeat, out passengerSeatRing);
+                () => WorkshopLocale.Tr("Trigger · Sit in passenger seat", "扳机 · 坐进副驾驶"), EnterPassengerSeat, out passengerSeatRing);
 
             // Exterior doorway floor ray targets so pointing out the open door at the ground & clicking Trigger also exits cleanly!
             driverExitMat = BuildDoorwayExitTarget("Driver doorway exit zone", new Vector3(-1.25f, .04f, -.18f));
@@ -170,7 +181,7 @@ namespace CarRepair
             RefreshSeatTargets();
         }
 
-        GameObject BuildSeatCushionTarget(string title, Vector3 localPos, string promptZhEn, Action onSelect, out LineRenderer rim)
+        GameObject BuildSeatCushionTarget(string title, Vector3 localPos, Func<string> promptProvider, Action onSelect, out LineRenderer rim)
         {
             var node = Node(car.Frame, title, localPos);
             node.SetActive(false);
@@ -195,17 +206,22 @@ namespace CarRepair
                 new Vector3( .19f, 0f,  .19f),
                 new Vector3(-.19f, 0f,  .19f)
             });
+            // Keep completely invisible at rest so no stray floating outline ever sits on the seat cushions;
+            // only illuminates when the player actively aims a hand ray at the cushion!
+            rim.enabled = false;
 
             var localRim = rim;
             var btn = Button(node, onSelect);
             btn.MaxRayDistance = 3.4f;
-            btn.PromptProvider = () => promptZhEn;
+            btn.AllowTouchActivate = false;
+            btn.PromptProvider = promptProvider;
             btn.RayHovered = hovered =>
             {
                 if (localRim)
                 {
-                    localRim.startWidth = localRim.endWidth = hovered ? .0065f : .0032f;
-                    localRim.sharedMaterial = hovered ? OverhaulPartLibrary.DashGreenGlow : WorkshopToolModels.AnodizedTeal;
+                    localRim.enabled = hovered;
+                    localRim.startWidth = localRim.endWidth = .0060f;
+                    localRim.sharedMaterial = OverhaulPartLibrary.DashGreenGlow;
                 }
             };
             btn.colliders.Clear();
@@ -222,7 +238,8 @@ namespace CarRepair
             col.isTrigger = true;
             var btn = Button(node, ExitCabin);
             btn.MaxRayDistance = 3.2f;
-            btn.PromptProvider = () => WorkshopLocale.Tr("Trigger · Step out of car (or pull stick back)", "扳机 · 迈步下车（或摇杆后拉）");
+            btn.AllowTouchActivate = false;
+            btn.PromptProvider = () => WorkshopLocale.Tr("Trigger · Step out of car (or hold stick back)", "扳机 · 迈步下车（或按住摇杆后拉）");
             btn.colliders.Clear();
             btn.colliders.Add(col);
             return node;
@@ -308,16 +325,19 @@ namespace CarRepair
             lipNode.SetActive(true);
 
             // Ray + touch quick toggle along the hood lip (2.4m ray reach so shorter/seated VR players never struggle!)
+            // Slightly larger than the inner grip collider so external rays hit the quick-toggle button cleanly.
             var tapNode = Node(lipNode.transform, "Hood quick toggle", Vector3.zero);
             tapNode.SetActive(false);
             var tapCol = tapNode.AddComponent<BoxCollider>();
-            tapCol.size = new Vector3(.44f, .12f, .14f);
+            tapCol.size = new Vector3(.52f, .18f, .20f);
             tapCol.isTrigger = true;
             hoodTapButton = Button(tapNode, ToggleHood);
             hoodTapButton.MaxRayDistance = 2.4f;
+            hoodTapButton.AllowGripActivate = true;
+            hoodTapButton.AllowTouchActivate = false;
             hoodTapButton.PromptProvider = () => HoodOpen
-                ? WorkshopLocale.Tr("Trigger · Close hood", "扳机 · 合上引擎盖")
-                : WorkshopLocale.Tr("Trigger · Lift hood", "扳机 · 抬起引擎盖");
+                ? WorkshopLocale.Tr("Grip / Trigger · Close hood", "侧握 / 扳机 · 合上引擎盖")
+                : WorkshopLocale.Tr("Grip / Trigger · Lift hood", "侧握 / 扳机 · 抬起引擎盖");
             hoodTapButton.colliders.Clear();
             hoodTapButton.colliders.Add(tapCol);
             tapNode.SetActive(true);
@@ -326,11 +346,13 @@ namespace CarRepair
             var propNode = Node(car.Frame, "Hood prop rod release", new Vector3(.62f, 1.12f, 1.42f));
             propNode.SetActive(false);
             var propCol = propNode.AddComponent<BoxCollider>();
-            propCol.size = new Vector3(.14f, .36f, .16f);
+            propCol.size = new Vector3(.16f, .38f, .18f);
             propCol.isTrigger = true;
             propRodCloseBtn = Button(propNode, () => { if (HoodOpen) ToggleHood(); });
             propRodCloseBtn.MaxRayDistance = 2.4f;
-            propRodCloseBtn.PromptProvider = () => WorkshopLocale.Tr("Trigger · Stow prop rod & close hood", "扳机 · 收起撑杆关前盖");
+            propRodCloseBtn.AllowGripActivate = true;
+            propRodCloseBtn.AllowTouchActivate = false;
+            propRodCloseBtn.PromptProvider = () => WorkshopLocale.Tr("Grip / Trigger · Stow prop rod & close hood", "侧握 / 扳机 · 收起撑杆关前盖");
             propRodCloseBtn.colliders.Clear();
             propRodCloseBtn.colliders.Add(propCol);
             propNode.SetActive(false);
@@ -344,13 +366,15 @@ namespace CarRepair
             bootNode.transform.SetPositionAndRotation(car.BootPoint(AshfordServiceCar.BootGrip),
                 Quaternion.LookRotation(car.Frame.forward, car.Frame.up));
             var col = bootNode.AddComponent<BoxCollider>();
-            col.size = new Vector3(.46f, .14f, .16f);
+            col.size = new Vector3(.48f, .16f, .18f);
             col.isTrigger = true;
             bootHandleBtn = Button(bootNode, ToggleBoot);
             bootHandleBtn.MaxRayDistance = 2.5f;
+            bootHandleBtn.AllowGripActivate = true;
+            bootHandleBtn.AllowTouchActivate = false;
             bootHandleBtn.PromptProvider = () => BootOpen
-                ? WorkshopLocale.Tr("Trigger · Close trunk lid", "扳机 · 关上后备箱盖")
-                : WorkshopLocale.Tr("Trigger · Open trunk lid", "扳机 · 掀开后备箱盖");
+                ? WorkshopLocale.Tr("Grip / Trigger · Close trunk lid", "侧握 / 扳机 · 关上后备箱盖")
+                : WorkshopLocale.Tr("Grip / Trigger · Open trunk lid", "侧握 / 扳机 · 掀开后备箱盖");
             bootHandleBtn.colliders.Clear();
             bootHandleBtn.colliders.Add(col);
             bootNode.SetActive(true);
@@ -642,8 +666,8 @@ namespace CarRepair
             car.SetStay(0);
             car.SetHood(0);
             car.SetBoot(0);
-            car.SetDoor("DoorFL", 0);
-            car.SetDoor("DoorFR", 0);
+            for (int i = 0; i < doors.Length; i++)
+                if (doors[i] != null) car.SetDoor(doors[i].Name, 0);
         }
     }
 }

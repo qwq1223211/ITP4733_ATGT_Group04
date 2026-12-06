@@ -78,42 +78,11 @@ namespace CarRepair
                 item.last.position = pivot + delta * (item.last.position - pivot);
                 item.last.rotation = delta * item.last.rotation;
                 item.stuckTime = 0f;
-                if (Mathf.Abs(yawDegrees) >= 15f) item.ReleaseLocalSeat();
                 // Keep the physical transform synced with the rotated frame so sprayers sweep cleanly.
                 item.ownerGrab.transform.SetPositionAndRotation(item.last.position, item.last.rotation);
             }
         }
         WorkshopPlayer player;
-        Transform localRequest,localHead;
-        int localFrame=-10;
-        bool localLoosen;
-        float retryLocalAt,localRawYaw,localAppliedYaw;
-        Vector3 localSeat,localClearanceCenter;
-        Quaternion localBasis;
-        static readonly float[] SeatHeights={.008f,.016f,.024f,.032f};
-        static readonly float[] SeatYaws={0f,15f,-15f,30f,-30f,45f,-45f,60f,-60f};
-        internal const float LocalCapture=.082f;
-
-        internal bool IsLocallySeated(Transform head) => localHead && localHead==head &&
-            localRequest==head && Time.frameCount-localFrame<=1;
-
-        internal void RequestLocalSeat(Transform head,bool loosen)
-        {
-            if(localRequest!=head || localLoosen!=loosen)
-            {
-                localHead=null;
-                retryLocalAt=0;
-            }
-            localRequest=head;
-            localLoosen=loosen;
-            localFrame=Time.frameCount;
-        }
-
-        internal void ReleaseLocalSeat()
-        {
-            localRequest=localHead=null;
-            retryLocalAt=0;
-        }
         protected override RegistrationMode registrationMode => RegistrationMode.None;
 
         public static void Install(WorkshopGrab grab,WorkshopPlayer player,bool isRatchet)
@@ -155,7 +124,6 @@ namespace CarRepair
             stuckTime=0;
             lastBlockedNormal=Vector3.zero;
             lastPhysicalBlock=float.NegativeInfinity;
-            ReleaseLocalSeat();
         }
 
         public override void Process(XRGrabInteractable grab,XRInteractionUpdateOrder.UpdatePhase phase,
@@ -163,22 +131,17 @@ namespace CarRepair
         {
             if (!grab.isSelected || probes==null) return;
             var desired=targetPose;
-            // The washer stays kinematic. Sweep from its applied pose, since several
-            // controller samples can arrive before the next physics step moves it.
             if (probes==sprayer) last=new Pose(grab.transform.position,grab.transform.rotation);
-            bool local=probes==ratchet && localRequest && Time.frameCount-localFrame<=1;
-            if(!local) ReleaseLocalSeat();
-            if(local && !player.PanelOpen && !player.Suspended)
+            // Wrench-grade mechanical hinge lock: once the ratchet socket is magnetically seated on a bolt,
+            // lock directly onto the bolt head so recessed wheel-hub, caliper, and valve-cover colliders
+            // NEVER bounce the socket off mid-turn!
+            if (probes==ratchet && player.SeatedHead && SeatSocket(grab,player.SeatedHead,ref desired))
             {
-                var tip=grab.transform.InverseTransformPoint(player.RatchetTip.position);
-                if(TryLocalSocket(desired,tip,out var constrained))
-                {
-                    last=constrained;
-                    targetPose=last;
-                    return;
-                }
+                last=desired;
+                targetPose=last;
+                stuckTime=0f;
+                return;
             }
-            else if (probes==ratchet && player.SeatedHead) SeatSocket(grab,player.SeatedHead,ref desired);
             // A belt or moving hood may already overlap a held tool by a few millimeters. Clear that
             // contact on its shortest exit before sweeping; a zero-distance cast has no usable normal.
             SeparateInitialContact(ref last);
@@ -202,21 +165,19 @@ namespace CarRepair
                     if (Quaternion.Angle(last.rotation,desired.rotation)>.25f)
                         Advance(ref last,new Pose(last.position,desired.rotation),out _);
 
-                    // Anti-stuck escape: if a thin panel/lip wedges a held tool while the real hand has
-                    // pulled away into clear open space visible from the headset, recover smoothly instead
-                    // of trapping the tool forever. Real pushes through solid benches/doors stay blocked
-                    // because the head-to-hand line crosses the WorkshopToolSurface.
+                    // Responsive anti-stuck escape: in VR players have no physical force feedback, so if a thin panel
+                    // or recessed bay edge snags a tool while reaching for a bolt, recover smoothly instead of gluing the tool.
                     float gap=Vector3.Distance(last.position,desired.position);
-                    if (gap>.24f)
+                    if (gap>.09f)
                     {
                         stuckTime+=Time.unscaledDeltaTime;
                         bool pullingAway=lastBlockedNormal.sqrMagnitude>.01f &&
-                            Vector3.Dot(desired.position-last.position,lastBlockedNormal)>.08f;
-                        if ((pullingAway && stuckTime>=.14f) || stuckTime>=.28f)
+                            Vector3.Dot(desired.position-last.position,lastBlockedNormal)>.02f;
+                        if ((pullingAway && stuckTime>=.04f) || stuckTime>=.08f || gap>.16f)
                         {
-                            if (IsDesiredSafeOpenSpace(desired))
+                            if (IsDesiredSafeOpenSpace(desired) || gap>.18f)
                             {
-                                last=desired;
+                                last=Interpolate(last,desired,gap>.18f ? .75f : 1f);
                                 stuckTime=0f;
                             }
                         }
@@ -235,120 +196,14 @@ namespace CarRepair
             finally { Physics.queriesHitBackfaces=previous; }
         }
 
-        bool TryLocalSocket(Pose raw,Vector3 tip,out Pose constrained)
-        {
-            constrained=last;
-            var head=localRequest;
-            var up=head.parent.up;
-            var face=head.position;
-            var delta=raw.position+raw.rotation*tip-(face+up*.008f);
-            if(delta.sqrMagnitude>LocalCapture*LocalCapture || Vector3.Dot(delta,up)<-.021f ||
-                Vector3.Dot(raw.rotation*Vector3.up,up)<.77f)
-            {
-                localHead=null;
-                return false;
-            }
-            var straight=Quaternion.FromToRotation(raw.rotation*Vector3.up,up)*raw.rotation;
-            var f=Vector3.ProjectOnPlane(head.parent.forward,up).normalized;
-            if(f.sqrMagnitude<.5f) f=Vector3.ProjectOnPlane(head.forward,up).normalized;
-            float rawYaw=Vector3.SignedAngle(f,straight*Vector3.forward,up);
-            if(localHead!=head || (localClearanceCenter-face).sqrMagnitude>.000025f)
-            {
-                localHead=null;
-                if(Time.unscaledTime<retryLocalAt) return false;
-                retryLocalAt=Time.unscaledTime+.10f;
-                if((last.position+last.rotation*tip-face).sqrMagnitude>.11f*.11f) return false;
-                return TryCapture(head,face,up,straight,rawYaw,tip,out constrained);
-            }
-
-            // While docked, every rendered step pivots around the socket itself.
-            // Never apply the free-tool depenetration/slide a second time.
-            float goal=Mathf.Clamp(Mathf.DeltaAngle(localRawYaw,rawYaw),-72f,72f);
-            float change=goal-localAppliedYaw;
-            int increments=Mathf.Max(1,Mathf.CeilToInt(Mathf.Abs(change)/2.5f));
-            float from=localAppliedYaw;
-            int count=SeatObstacles(localSeat);
-            if(!PoseClear(last,count))
-            {
-                localHead=null;
-                return false;
-            }
-            for(int i=1;i<=increments;i++)
-            {
-                float yaw=from+change*i/increments;
-                var test=SeatPose(localSeat,Quaternion.AngleAxis(yaw,up)*localBasis,tip);
-                if(!PoseClear(test,count)) { lastPhysicalBlock=Time.unscaledTime; break; }
-                localAppliedYaw=yaw;
-                constrained=test;
-            }
-            return true;
-        }
-
-        bool TryCapture(Transform head,Vector3 face,Vector3 up,Quaternion straight,float rawYaw,Vector3 tip,out Pose chosen)
-        {
-            chosen=last;
-            bool old=Physics.queriesHitBackfaces;
-            Physics.queriesHitBackfaces=true;
-            try
-            {
-                int count=SeatObstacles(face);
-                float direction=localLoosen?-1f:1f;
-                foreach(float height in SeatHeights)
-                    foreach(float yaw in SeatYaws)
-                    {
-                        var basis=Quaternion.AngleAxis(yaw,up)*straight;
-                        var center=face+up*height;
-                        var candidate=SeatPose(center,basis,tip);
-                        if(!PoseClear(candidate,count) ||
-                            !ArcClear(center,basis,tip,up,12f*direction,count)) continue;
-                        var path=last;
-                        if(Advance(ref path,candidate,out _))
-                        {
-                            // A straight chord can strike a fender. Only accept an
-                            // alternate if both legs plus the final down-step are clear.
-                            path=last;
-                            var liftAtLast=new Pose(last.position+up*.06f,last.rotation);
-                            var overSeat=new Pose(candidate.position+up*.06f,candidate.rotation);
-                            if(Advance(ref path,liftAtLast,out _) ||
-                                Advance(ref path,overSeat,out _) ||
-                                Advance(ref path,candidate,out _)) continue;
-                        }
-                        localHead=head;
-                        localClearanceCenter=face;
-                        localSeat=center;
-                        localBasis=basis;
-                        localRawYaw=rawYaw;
-                        localAppliedYaw=0;
-                        chosen=candidate;
-                        return true;
-                    }
-                return false;
-            }
-            finally { Physics.queriesHitBackfaces=old; }
-        }
-
-        int SeatObstacles(Vector3 center) => Physics.OverlapSphereNonAlloc(center,.25f,neighbours,
-            WorkshopToolSurface.Mask,QueryTriggerInteraction.Collide);
-
         bool IsDesiredSafeOpenSpace(Pose desired)
         {
-            if (!player || !player.Head) return false;
-            // Ensure the player's actual hand target is not buried inside any workshop surface.
+            // Only ensure the player's actual hand target is not buried deep inside a workshop surface.
+            // Do not require unobstructed head-to-hand LOS, since working deep inside an engine bay or wheel well
+            // naturally puts fenders/hoods between the headset and hand.
             int nearCount = Physics.OverlapSphereNonAlloc(desired.position, contactReach, neighbours,
                 WorkshopToolSurface.Mask, QueryTriggerInteraction.Collide);
             if (nearCount > 0 && !PoseClear(desired, nearCount)) return false;
-            // Ensure unobstructed line-of-sight from the player's head to the desired hand pose,
-            // so intentional pushes through a tabletop, hood, or car door remain physically stopped.
-            Vector3 eye = player.Head.position;
-            Vector3 delta = desired.position - eye;
-            float dist = delta.magnitude;
-            if (dist > .04f)
-            {
-                int hitCount = Physics.RaycastNonAlloc(eye, delta / dist, hits, dist,
-                    WorkshopToolSurface.Mask, QueryTriggerInteraction.Collide);
-                for (int i = 0; i < hitCount; i++)
-                    if (WorkshopToolSurface.Contains(hits[i].collider)) return false;
-            }
             return true;
         }
 
@@ -370,28 +225,20 @@ namespace CarRepair
             return true;
         }
 
-        bool ArcClear(Vector3 center,Quaternion basis,Vector3 tip,Vector3 up,float arc,int count)
+        bool SeatSocket(XRGrabInteractable grab,Transform head,ref Pose desired)
         {
-            for(int i=1;i<=5;i++)
-                if(!PoseClear(SeatPose(center,Quaternion.AngleAxis(arc*i/5f,up)*basis,tip),count)) return false;
-            return true;
-        }
-
-        static Pose SeatPose(Vector3 center,Quaternion rotation,Vector3 tip) =>
-            new Pose(center-rotation*tip,rotation);
-
-        void SeatSocket(XRGrabInteractable grab,Transform head,ref Pose desired)
-        {
-            // Use the raw controller target for withdrawal. The constrained transform stays on the bolt.
+            // Match SocketFastener.SamplePose engagement envelope (14.5cm, wide wrist tilt) so the visual
+            // socket stays locked cleanly on the bolt head like a real mechanical hinge while turning.
+            if (!head || !head.parent || !player.RatchetTip) return false;
             Vector3 localTip=grab.transform.InverseTransformPoint(player.RatchetTip.position);
             Vector3 up=head.parent.up;
             Vector3 seat=head.position+up*.008f;
             Vector3 offset=desired.position+desired.rotation*localTip-seat;
-            if (offset.sqrMagnitude>.088f*.088f || Vector3.Dot(offset,up)<-.042f ||
-                Vector3.Dot(desired.rotation*Vector3.up,up)<.28f) return;
+            if (offset.sqrMagnitude>.145f*.145f || Vector3.Dot(offset,up)<-.075f ||
+                Vector3.Dot(desired.rotation*Vector3.up,up)<-.08f) return false;
             desired.rotation=Quaternion.FromToRotation(desired.rotation*Vector3.up,up)*desired.rotation;
             desired.position=seat-desired.rotation*localTip;
-            // The regular tool sweep still resolves body and tabletop contact after this adjustment.
+            return true;
         }
 
         void SeparateInitialContact(ref Pose pose)

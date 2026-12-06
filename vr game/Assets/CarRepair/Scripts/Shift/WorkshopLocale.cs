@@ -11,11 +11,20 @@ namespace CarRepair
     {
         const string Preference = "Workshop.Language";
         static TMP_FontAsset cjk;
+        static bool? localeOverride;
         internal static TMP_FontAsset ChineseFont => cjk;
         public static event Action Changed;
-        public static bool Chinese => PlayerPrefs.GetInt(Preference, 0) == 1;
+        public static bool Chinese => localeOverride ?? (PlayerPrefs.GetInt(Preference, 0) == 1);
 
         public static string Tr(string en, string zh) => Chinese ? zh : en;
+
+        internal static T WithLanguage<T>(bool chinese, Func<T> producer)
+        {
+            var prev = localeOverride;
+            localeOverride = chinese;
+            try { return producer(); }
+            finally { localeOverride = prev; }
+        }
 
         public static void SetChinese(bool chinese)
         {
@@ -51,6 +60,7 @@ namespace CarRepair
         static void ResetListeners()
         {
             Changed=null;
+            localeOverride=null;
         }
     }
 }

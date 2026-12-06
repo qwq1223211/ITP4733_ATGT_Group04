@@ -19,6 +19,20 @@ namespace CarRepair
         CueFile cues;
         int shown = -2;
 
+        static bool clipChecked, clipExists;
+        public static bool HasClip()
+        {
+            if (!clipChecked)
+            {
+                clipChecked = true;
+                clipExists = Resources.Load<VideoClip>(ClipPath) != null;
+            }
+            return clipExists;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetClipCheck() { clipChecked = false; clipExists = false; }
+
         public bool Available { get; private set; }
         public Texture Feed => feed;
         public bool IsPlaying => player && player.isPlaying;
@@ -30,7 +44,7 @@ namespace CarRepair
             var text = Resources.Load<TextAsset>(CuePath);
             if (!clip) return;
             cues = text ? JsonUtility.FromJson<CueFile>(text.text) : new CueFile();
-            feed = new RenderTexture(1280, 720, 0) { name = "Guide video feed" };
+            feed = new RenderTexture(1280, 720, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "Guide video feed", filterMode = FilterMode.Bilinear };
             feed.Create();
             player = gameObject.AddComponent<VideoPlayer>();
             player.playOnAwake = false;
@@ -95,6 +109,7 @@ namespace CarRepair
 
         void OnDestroy()
         {
+            if (player) player.Stop();
             if (feed) { feed.Release(); Destroy(feed); }
         }
     }

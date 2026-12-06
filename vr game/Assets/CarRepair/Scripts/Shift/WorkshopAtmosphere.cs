@@ -44,6 +44,7 @@ namespace CarRepair
         void Awake()
         {
             current = this;
+            soundEnabled = WorkshopSettings.SoundEnabled;
             try
             {
                 ambientClip = BuildAmbientBed();
@@ -223,7 +224,7 @@ namespace CarRepair
                 new[]
                 {
                     new GradientColorKey(WorkshopMenuStyle.Amber, 0f),
-                    new GradientColorKey(SedanEngineView.Green, .55f),
+                    new GradientColorKey(WorkshopMenuStyle.SuccessGreen, .55f),
                     new GradientColorKey(WorkshopMenuStyle.Paper, 1f)
                 },
                 new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 1f) });

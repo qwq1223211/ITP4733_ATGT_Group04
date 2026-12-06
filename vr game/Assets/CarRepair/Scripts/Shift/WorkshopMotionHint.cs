@@ -57,7 +57,6 @@ namespace CarRepair
             if(!anchor) { if(ring && ring.enabled) Stop(); return; }
             if (!job || !job.isActiveAndEnabled || Time.unscaledTime > started + Duration) { Stop(); return; }
             var target = job.HintAnchor;
-            if (target != anchor && job is SedanMountJob sedan && sedan.HelpVisible) anchor = target;
             if (!anchor || target != anchor || !anchor.gameObject.activeInHierarchy) { Stop(); return; }
             Draw();
         }

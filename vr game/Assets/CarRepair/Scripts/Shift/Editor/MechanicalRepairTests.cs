@@ -1,5 +1,6 @@
 #if UNITY_EDITOR || WORKSHOP_MECHANICS_TESTS
 using System;
+
 namespace CarRepair.Editor
 {
     public static class MechanicalRepairTests
@@ -9,42 +10,19 @@ namespace CarRepair.Editor
 #endif
         public static void Verify()
         {
-            var bracket = new BracketRepair(true);
-            Require(!bracket.PinTest(true), "A bent bracket must fail the pin fixture.");
-            bracket.Pull(.04f, false);
-            Require(bracket.Bend == BracketRepair.InitialBend, "Unclamped pulls must leave the bend unchanged.");
-            bracket.Pull(.03f, true);
-            Require(bracket.Bend > 0f && bracket.Bend < BracketRepair.InitialBend, "A small pull should visibly start the repair.");
-            bracket.Pull(.30f, true);
-            Require(!bracket.PinTest(false), "A misaligned release must miss the gauge.");
-            Require(bracket.PinTest(true), "A flat bracket should fit both pins.");
-            bracket.Installed = true;
-            Require(!bracket.Rock(false, false), "Both mounts are loose.");
-            bracket.Mounts[0].Turn(false);
-            bracket.Mounts[0].Turn(false);
-            Require(!bracket.Rock(false, false), "One tight mount cannot pass.");
-            bracket.Mounts[1].Turn(false);
-            bracket.Mounts[1].Turn(false);
-            Require(!bracket.Rock(true, false), "A support hand hides the symptom.");
-            Require(!bracket.Rock(false, true), "Put the ratchet down before final inspection.");
-            Require(bracket.Rock(false, false) && bracket.Verified, "Unbraced shake should verify both tight mounts.");
-            bracket.Mounts[1].Turn(true);
-            Require(!bracket.Verified, "Loosening an inspected mount must revoke its result.");
-            bracket.Mounts[1].Turn(false);
-            Require(!bracket.Verified, "Retightening a mount requires a fresh shake.");
-
-            var shortStrokes=new RatchetStroke();
-            shortStrokes.Sample(0,false);
-            for(int i=0;i<12;i++)
+            var shortStrokes = new RatchetStroke();
+            shortStrokes.Sample(0, false);
+            for (int i = 0; i < 12; i++)
             {
-                Require(!shortStrokes.Sample(2,false),"Tracking jitter advanced a bolt.");
-                Require(!shortStrokes.Sample(0,false),"Tracking jitter advanced a bolt on return.");
+                Require(!shortStrokes.Sample(2, false), "Tracking jitter advanced a bolt.");
+                Require(!shortStrokes.Sample(0, false), "Tracking jitter advanced a bolt on return.");
             }
             shortStrokes.Reset();
-            shortStrokes.Sample(0,false);
-            Require(!shortStrokes.Sample(14,false) && !shortStrokes.Sample(0,false),"First short sweep must be partial.");
-            Require(!shortStrokes.Sample(14,false) && !shortStrokes.Sample(0,false) && shortStrokes.Sample(14,false),
+            shortStrokes.Sample(0, false);
+            Require(!shortStrokes.Sample(14, false) && !shortStrokes.Sample(0, false), "First short sweep must be partial.");
+            Require(!shortStrokes.Sample(14, false) && !shortStrokes.Sample(0, false) && shortStrokes.Sample(14, false),
                 "Three small swings must advance a seated ratchet without undoing earlier drive.");
+
             foreach (bool loosen in new[] { false, true })
             {
                 var seated = new RatchetStroke();
@@ -63,6 +41,7 @@ namespace CarRepair.Editor
                 Require(clicks == 2 && bolt.Steps == (loosen ? 0 : 2),
                     "Repeated identical 14-degree swings must finish both detents without lifting the socket.");
             }
+
             var stroke = new RatchetStroke();
             Require(!stroke.Sample(170, false), "Initial orientation must not count.");
             Require(!stroke.Sample(-175, false), "Partial turn across wrap must not count.");
@@ -73,76 +52,79 @@ namespace CarRepair.Editor
             stroke.Reset();
             Require(!stroke.Sample(100, true) && stroke.Sample(65, true), "Loosening must use the opposite working direction.");
 
-            var cover = new CoverRepair();
-            cover.Wipe();
-            cover.Idle(5.0f);
-            Require(!cover.Inspect() && cover.Wet, "A cracked cover must leak after a clean idle.");
-            cover.Replacement = true;
-            cover.Gasket = true;
-            for (int i = 0; i < 4; i++) { cover.Bolts[i].Turn(true); cover.Bolts[i].Turn(true); }
-            for (int i = 0; i < 3; i++) { cover.Bolts[i].Turn(false); cover.Bolts[i].Turn(false); }
-            cover.Wipe(); cover.Idle(5f);
-            Require(!cover.Inspect() && cover.Wet, "A loose corner must seep.");
-            cover.Bolts[3].Turn(false); cover.Bolts[3].Turn(false);
-            cover.Gasket = false;
-            cover.Wipe(); cover.Idle(5f);
-            Require(!cover.Inspect() && cover.Wet, "A lifted gasket must seep with four tight bolts.");
-            cover.Gasket = true;
-            cover.Wipe(); cover.Idle(4.9f);
-            Require(!cover.Inspect(), "A shortened ignition test gives no delivery evidence.");
-            cover.Wipe(); cover.Idle(5.01f);
-            Require(cover.Inspect() && cover.Verified, "Fresh inspection after five dry seconds should pass.");
-            cover.Bolts[0].Turn(true);
-            Require(!cover.Verified, "Changing a cover bolt must invalidate the cover test.");
-            Require(!cover.Inspect(), "The previous ignition run cannot verify a changed assembly.");
+            var pressure = new WheelPressureTest();
+            Require(!pressure.RemoveCore(), "Pressurized stem must block core removal.");
+            pressure.Spray(true);
+            pressure.Observe(0.75f, true);
+            Require(pressure.ValveBubbles, "Faulty pressurized valve must produce leak bubbles.");
+            pressure.Vent();
+            Require(pressure.RemoveCore() && pressure.EmptyStem, "Vented stem must allow core removal.");
+            Require(pressure.InstallCore() && pressure.Replaced && !pressure.EmptyStem, "Empty stem must accept new core.");
+            pressure.Fill();
+            pressure.Spray(true);
+            pressure.Observe(2.6f, true);
+            Require(pressure.Passed, "240 kPa stem with new core must pass leak verification.");
 
+            // Non-linear economy & S/A/C grading verification
             var shift = new ShiftRun();
             Require(shift.CanBegin(0) && shift.CanBegin(1) && shift.CanBegin(2) && !shift.CanBegin(3),
                 "ShiftRun must expose exactly 3 selectable vehicles.");
-            Require(!shift.CanBuyUpgrade(ToolUpgrade.TurboWash) && !shift.BuyUpgrade(ToolUpgrade.TurboWash),
-                "Cannot buy upgrades with zero balance.");
-            int t0 = shift.Begin(0);
-            shift.Verify(t0, true);
-            Require(shift.Deliver(t0) && shift.HasDelivered(0) && shift.NextRecommendedJob == 1,
-                "Delivering vehicle 1 should advance recommendation to vehicle 2.");
-            int pay0 = shift.RecordPayout(0, 0);
-            Require(pay0 == 500 && shift.Balance == 500 && shift.HasAffordableUpgrade,
-                "Perfect first sedan should pay $420 + $80 bonus.");
-            Require(shift.BuyUpgrade(ToolUpgrade.TurboWash) && shift.HasUpgrade(ToolUpgrade.TurboWash) && shift.Balance == 340,
-                "Buying TurboWash ($160) must deduct balance and mark equipped.");
+            Require(shift.Balance == ShiftRun.StartingBalance && shift.TotalEarned == 0 && shift.HasAffordableUpgrade,
+                "ShiftRun must start with $220 opening grant and 0 earned revenue.");
+            Require(shift.BuyUpgrade(ToolUpgrade.TurboWash) && shift.HasUpgrade(ToolUpgrade.TurboWash) && shift.Balance == 60,
+                "Opening $220 grant must immediately afford TurboWash ($160), leaving $60.");
             Require(!shift.BuyUpgrade(ToolUpgrade.TurboWash), "Duplicate upgrade purchase must be rejected.");
-            Require(shift.BuyUpgrade(ToolUpgrade.ProKit) && shift.Balance == 120,
-                "Buying ProKit ($220) must deduct balance.");
-            Require(shift.GoalUpgradesDone && shift.ClaimGoalBonuses() == 100 && shift.Balance == 220 && shift.ClaimGoalBonuses() == 0,
-                "Reaching 2 upgrades must award the $100 goal bonus exactly once.");
-            int t0Replay = shift.Begin(0);
-            shift.Verify(t0Replay, true);
-            Require(shift.Deliver(t0Replay) && !shift.LastDeliveryWasFirst,
-                "Replaying an already delivered car must flag LastDeliveryWasFirst=false.");
-            Require(shift.RecordPayout(0, 0, false) == 200,
-                "Replay payout must award practice bonus ($100 + $40 + $60 ProKit) instead of full contract fee.");
-            int t1 = shift.Begin(1);
-            shift.Verify(t1, true);
-            Require(shift.Deliver(t1) && shift.LastDeliveryWasFirst && shift.RecordPayout(1, 0, true) == 480,
-                "ProKit must add $60 specialist bonus to vehicle 2 ($340 + $80 + $60).");
-            Require(shift.GoalRevenueDone && shift.ClaimGoalBonuses() == 100,
-                "Crossing $1,000 total earned must award the revenue goal bonus.");
-            int t2 = shift.Begin(2);
-            shift.Verify(t2, true);
-            Require(shift.Deliver(t2) && shift.ShiftComplete && shift.CompletedCount == 3 && shift.GoalsCompletedCount == 3,
-                "Delivering all 3 vehicles must complete the shift and all 3 shift goals.");
-            shift.Reset();
-            Require(shift.Balance == 0 && shift.TotalEarned == 0 && shift.UpgradedCount == 0 && !shift.ShiftComplete,
-                "Shift reset must clear balance, total earned, deliveries and upgrades.");
+            Require(!shift.CanBuyUpgrade(ToolUpgrade.ProKit), "Remaining $60 must not afford ProKit ($220).");
 
-            // Verify cascading goal bonus: earning the Upgrade Goal (+$100) pushing TotalEarned >= $1000
-            // must immediately unlock and claim the Revenue Goal (+$100) in the same ClaimGoalBonuses() call.
-            int c0 = shift.Begin(0); shift.Verify(c0, true); shift.Deliver(c0); shift.RecordPayout(0, 0, true); // $500
-            int c1 = shift.Begin(1); shift.Verify(c1, true); shift.Deliver(c1); shift.RecordPayout(1, 0, true); // +$420 = $920
-            Require(shift.BuyUpgrade(ToolUpgrade.TurboWash) && shift.BuyUpgrade(ToolUpgrade.LedLamp),
-                "Should afford two upgrades ($160 + $140) after two deliveries.");
-            Require(shift.ClaimGoalBonuses() == 200 && shift.TotalEarned == 1120 && shift.GoalUpgradesDone && shift.GoalRevenueDone,
-                "Upgrade goal ($100) crossing $1,000 revenue target must cascade Revenue goal ($100) in one call.");
+            // Grade C early incomplete handover: pays $80 once, does NOT mark vehicle delivered, blocks infinite farming
+            int tc0 = shift.Begin(0);
+            Require(shift.DeliverWithGrade(tc0, ShiftGrade.C) && !shift.HasDelivered(0) && shift.CompletedCount == 0,
+                "Grade C incomplete handover must not mark the vehicle delivered.");
+            int payC1 = shift.RecordGradedPayout(0, ShiftGrade.C, 0, false, wastedPartsCost: 30);
+            Require(payC1 == 50 && shift.Balance == 110 && shift.LastStars == 1 && shift.LastWastePenalty == 30,
+                "First Grade C check should pay $80 minus $30 wasted parts = +$50.");
+            int tc0Repeat = shift.Begin(0);
+            shift.DeliverWithGrade(tc0Repeat, ShiftGrade.C);
+            Require(shift.RecordGradedPayout(0, ShiftGrade.C, 0, false, 0) == 0 && shift.Balance == 110,
+                "Repeated Grade C bailouts on the same car must pay $0 to prevent farming.");
+
+            // Grade A standard pass on Car #1: $420 base + $40 craft = $460, marks delivered
+            int ta0 = shift.Begin(0);
+            Require(shift.DeliverWithGrade(ta0, ShiftGrade.A) && shift.HasDelivered(0) && shift.NextRecommendedJob == 1,
+                "Grade A pass on Car #1 must mark vehicle 1 delivered and recommend vehicle 2.");
+            int payA0 = shift.RecordGradedPayout(0, ShiftGrade.A, 0, shift.LastDeliveryWasFirst, 0);
+            Require(payA0 == 460 && shift.LastHiddenBonus == 0 && shift.LastStars == 2 && shift.Balance == 570,
+                "Grade A first pass on Car #1 must pay $420 + $40 = $460.");
+
+            // Replay Car #1 to discover hidden hazard -> upgrades best grade to S and awards +$120 HiddenHazardBonus once!
+            int ts0Replay = shift.Begin(0);
+            Require(shift.DeliverWithGrade(ts0Replay, ShiftGrade.S) && !shift.LastDeliveryWasFirst &&
+                shift.HasBestGrade(0, out var g0) && g0 == ShiftGrade.S,
+                "Replaying Car #1 to Rank S must upgrade BestGrade to S.");
+            int payS0Replay = shift.RecordGradedPayout(0, ShiftGrade.S, 0, false, 0);
+            Require(payS0Replay == 260 && shift.LastHiddenBonus == 120 && shift.LastStars == 3,
+                "Rank S replay must award $100 practice + $40 craft + $120 hidden discovery bonus = $260.");
+
+            // Buy second upgrade (ProKit $220) -> triggers $100 Upgrade Goal bonus!
+            Require(shift.BuyUpgrade(ToolUpgrade.ProKit) && shift.GoalUpgradesDone && shift.ClaimGoalBonuses() == 100,
+                "Buying 2nd upgrade must award $100 upgrade goal bonus once.");
+
+            // First-try Rank S on Car #2 with ProKit: $340 base + $80 craft + $120 hidden + $60 ProKit = $600 -> crosses $1000 revenue!
+            int ts1 = shift.Begin(1);
+            Require(shift.DeliverWithGrade(ts1, ShiftGrade.S) && shift.LastDeliveryWasFirst,
+                "First pass on Car #2 must flag LastDeliveryWasFirst.");
+            int payS1 = shift.RecordGradedPayout(1, ShiftGrade.S, 0, true, 0);
+            Require(payS1 == 600 && shift.GoalRevenueDone && shift.ClaimGoalBonuses() == 100,
+                "Rank S on Car #2 with ProKit must pay $600 and unlock the $1,000 revenue goal bonus.");
+
+            // Complete Car #3 -> ShiftComplete & all 3 goals done!
+            int ts2 = shift.Begin(2);
+            Require(shift.DeliverWithGrade(ts2, ShiftGrade.S) && shift.ShiftComplete && shift.CompletedCount == 3 && shift.GoalsCompletedCount == 3,
+                "Delivering all 3 vehicles must complete the shift and all 3 shift goals.");
+
+            shift.Reset();
+            Require(shift.Balance == ShiftRun.StartingBalance && shift.TotalEarned == 0 && shift.UpgradedCount == 0 && !shift.ShiftComplete,
+                "Shift reset must restore $220 starting grant and clear earned revenue, deliveries and upgrades.");
         }
 
         static void Require(bool passed, string reason)

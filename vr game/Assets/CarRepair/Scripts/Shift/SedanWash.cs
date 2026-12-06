@@ -17,6 +17,7 @@ namespace CarRepair
         static readonly Vector3 TriggerRest = new Vector3(0,.019f,.048f);
         static readonly Vector3 TriggerPressed = new Vector3(0,.019f,.043f);
         const float SprayRange = 4.7f;
+        const float HookSnapRadius = .42f;
         WorkshopShift shop;
         BoxCollider cartCounter;
         MeshRenderer cartCounterRenderer;
@@ -31,7 +32,7 @@ namespace CarRepair
         AudioClip hiss;
         TextMeshPro label, hoodSign, gunMeter;
         float nextRinse, nextHaptic;
-        bool available = true;
+        bool available = true, hookZoneHaptic;
         bool turboWash, celebratedClean;
 
         internal void ApplyUpgrades(ShiftRun run)
@@ -52,6 +53,7 @@ namespace CarRepair
         public bool Clean => mud != null && mud.Clean;
         public float WashCoverage => mud == null ? 0 : mud.Coverage;
         public bool GunHeld => gun && gun.Held;
+        public WorkshopGrab GunGrab => gun;
         public Transform Hook { get; private set; }
         public Transform Nozzle { get; private set; }
         public bool TraceSpray(Ray ray,out RaycastHit contact)
@@ -198,6 +200,8 @@ namespace CarRepair
             PackFixedMeshes(frame,sprayTrigger,nozzleRing ? nozzleRing.transform : null);
             gun=WorkshopProps.Grab(item,ReleaseGun);
             gun.ReturnHome=ReturnGun;
+            gun.AllowRayGrab=true;
+            gun.MaxRayGrabDistance=1.95f;
             gun.attachTransform=Anchor(frame,"Gun grip",Vector3.zero);
             gun.SprayGrip=Anchor(frame,"Glove grip on the wash handle",new Vector3(0,-.009f,.004f));
             gun.colliders.Clear();
@@ -250,13 +254,9 @@ namespace CarRepair
 
         void ReleaseGun(WorkshopGrab item)
         {
-            if (shop && shop.Player && shop.Player.NaturalDropTools &&
-                Vector3.Distance(item.transform.position, Hook.position) > .26f)
-            {
-                item.DropFreely(shop.Player);
-                return;
-            }
             ReturnGun(item);
+            if (shop && shop.Player) shop.Player.Pulse(Hook, .20f, .035f);
+            WorkshopAtmosphere.PlayUiClick();
         }
 
         void MakeSpray()
@@ -353,6 +353,9 @@ namespace CarRepair
             string hoodName=WorkshopLocale.Tr("OPEN HOOD: LIFT FRONT EDGE","打开前盖：直接抬起前缘");
             if(hoodSign.text!=hoodName) hoodSign.text=hoodName;
             var hand=GunHeld ? gun.firstInteractorSelecting as WorkshopHandInteractor : null;
+            bool inHookZone = GunHeld && Hook && Vector3.Distance(gun.transform.position, Hook.position) <= HookSnapRadius;
+            if (inHookZone && !hookZoneHaptic && hand) hand.Pulse(.11f, .022f);
+            hookZoneHaptic = inHookZone;
             bool triggerHeld=hand && hand.TriggerHeld;
             sprayTrigger.localPosition=triggerHeld ? TriggerPressed : TriggerRest;
             bool spraying=triggerHeld && shop.Player.HandOperational(hand.transform) && !shop.Paused && !shop.PanelOpen;
@@ -384,8 +387,8 @@ namespace CarRepair
             mist.transform.SetPositionAndRotation(contact.point+contact.normal*.015f,Quaternion.LookRotation(contact.normal));
             if (!mist.isPlaying) mist.Play();
             if (Time.unscaledTime<nextRinse) return;
-            nextRinse=Time.unscaledTime+(turboWash ? .028f : .048f);
-            float rinseRadius=turboWash ? Mathf.Clamp(.30f+.12f*reach,.30f,.68f) : Mathf.Clamp(.225f+.095f*reach,.225f,.52f);
+            nextRinse=Time.unscaledTime+(turboWash ? .022f : .036f);
+            float rinseRadius=turboWash ? Mathf.Clamp(.32f+.12f*reach,.32f,.70f) : Mathf.Clamp(.245f+.10f*reach,.245f,.56f);
             bool wasClean=Clean;
             if (mud.PaintContact(contact)) mud.Rinse(contact,rinseRadius);
             if (!wasClean && Clean && !celebratedClean)

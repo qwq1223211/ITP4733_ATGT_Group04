@@ -62,6 +62,9 @@ namespace CarRepair
             {"Unheld tools returned to the belt.","未拿在手中的工具已收回腰带。"},
             {"WORKSHOP  /  SHIFT","维修车间  /  班次"},
             {"Paused","已暂停"},
+            {"BAY 01  ·  SYSTEM","01 号工位  ·  系统"},
+            {"BAY 01  ·  CONFIRM","01 号工位  ·  确认"},
+            {"Aim and trigger. Press Menu to resume.","瞄准后扣扳机确认 · 按菜单键继续"},
             {"Aim and trigger. Menu to resume.","瞄准后扣扳机。按菜单键继续。"},
             {"Main menu","主菜单"},
             {"Return to main menu?","返回主菜单？"},
@@ -192,6 +195,43 @@ namespace CarRepair
             {"Accept work order","签收工单"},
             {"Return to bay","返回工位"},
             {"Tool upgrades","工具升级"},
+            {"Diagnostic scanner tablet","智能诊断平板"},
+            {"Passenger under-dash trim panel","副驾手套箱检修盖板"},
+            {"Glovebox access cover","手套箱检修盖板"},
+            {"Burnt blower resistor","损坏的鼓风机电阻"},
+            {"New blower resistor","新鼓风机调速模块"},
+            {"Weak 12V battery","亏电旧蓄电池"},
+            {"Fresh 12V battery","全新 12V 蓄电池"},
+            {"Valve cover","气门室盖"},
+            {"Old valve cover gasket","老化气门室盖垫"},
+            {"New valve cover gasket","新气门室盖密封垫"},
+            {"Wiper blade","雨刷胶条"},
+            {"Old air filter","旧空气滤芯"},
+            {"New air filter","新空气滤芯"},
+            {"Heat shield","隔热护板"},
+            {"HeatShield visual","隔热护板"},
+            {"Radiator","散热水箱"},
+            {"Radiator visual","散热水箱"},
+            {"AirFilter visual","空气滤芯"},
+            {"Headlamp visual","左前近光灯座"},
+            {"Wheel visual","右后车轮"},
+            {"Caliper visual","制动卡钳"},
+            {"ValveCover visual","气门室盖"},
+            {"Rear right wheel","右后车轮"},
+            {"Brake caliper","制动卡钳"},
+            {"Worn brake pad","磨损刹车片"},
+            {"New brake pad","全新刹车片"},
+            {"Emerald coolant jug","翠绿防冻液壶"},
+            {"Shop oil wipe rag","机舱擦油布"},
+            {"Pneumatic tyre inflator gun","磁吸充气胎压枪"},
+            {"Valve core driver","气门芯换新起子"},
+            {"Reversible socket ratchet","棘轮套筒扳手"},
+            {"Inspection lamp","强光检修手电"},
+            {"Wash gun","高压洗车水枪"},
+            {"Original rear wheel","右后车轮"},
+            {"Worn wiper blade","旧雨刷胶条"},
+            {"Replacement wiper blade","新雨刷胶条"},
+            {"Trunk felt access cover","后备箱毛毡检修盖"},
         };
 
         internal static string Display(string text)
@@ -200,6 +240,8 @@ namespace CarRepair
             if(Chinese.TryGetValue(text,out var translated)) return translated;
             if(text.StartsWith("Belt height  ",System.StringComparison.Ordinal))
                 return "腰带高度  "+text.Substring(13);
+            if(text.StartsWith("GARAGE  ·  $",System.StringComparison.Ordinal))
+                return "维修车间  ·  $"+text.Substring(12);
             if(text.StartsWith("GARAGE   /   $",System.StringComparison.Ordinal))
                 return "维修车间   /   $"+text.Substring(14);
             if(text.IndexOf("    Errors ",System.StringComparison.Ordinal)>=0)

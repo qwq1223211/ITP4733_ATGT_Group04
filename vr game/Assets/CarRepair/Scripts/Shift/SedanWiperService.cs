@@ -27,7 +27,12 @@ namespace CarRepair
         TMPro.TextMeshPro newStockLabel, usedStockLabel, keyTag, sweepTag;
         Material streakInk;
         float checkedUntil;
+        bool spareDispensed = true;
         public bool Complete => step == Step.Done;
+        public bool SpareDispensed => spareDispensed;
+        public bool CanReturnSpare => spareDispensed && step < Step.Lower && !(spare && spare.Held);
+        public System.Action FaultObserved { get; set; }
+        public System.Action StateChanged { get; set; }
         internal Transform ServicePoint => mount;
         internal Transform Target => step switch {
             Step.Remove => worn.transform, Step.Fit => spare.transform,
@@ -53,9 +58,11 @@ namespace CarRepair
                     case Step.FaultSweep: return WorkshopLocale.Tr("The worn blade leaves streaks.", "旧雨刷刮过后仍有条纹。");
                     case Step.Clip: return WorkshopLocale.Tr("Trigger the blade clip to release it.", "用扳机松开雨刷片卡扣。");
                     case Step.Remove: return WorkshopLocale.Tr("Grip the worn blade and pull it off.", "抓住磨损的雨刷片并取下。");
-                    case Step.Fit: return spare.Held
-                        ? WorkshopLocale.Tr("Align the blade with the clip, then release.", "把新雨刷片对准卡扣，再松手。")
-                        : WorkshopLocale.Tr("Take the replacement blade from the cart.", "从工具车拿起新的雨刷片。");
+                    case Step.Fit: return !spareDispensed
+                        ? WorkshopLocale.Tr("Order a 16\" Wiper Blade at the Bay Parts Kiosk first.", "请先在车旁备件终端申领「16寸雨刷胶条」。")
+                        : spare.Held
+                            ? WorkshopLocale.Tr("Align the blade with the clip, then release.", "把新雨刷片对准卡扣，再松手。")
+                            : WorkshopLocale.Tr("Take the replacement blade from the cart.", "从工具车拿起新的雨刷片。");
                     case Step.Lower: return WorkshopLocale.Tr("Trigger the control to lower the arm.", "用扳机按控制键，放下雨刷臂。");
                     case Step.Test: return WorkshopLocale.Tr("Trigger the blue button to test the new blade.", "用扳机按蓝键，测试新雨刷片。");
                     case Step.Done: return WorkshopLocale.Tr("New blade fitted. Sweep passed.", "新雨刷片已装好，刮扫测试通过。");
@@ -67,7 +74,12 @@ namespace CarRepair
         internal bool HoldingBlade => worn && worn.Held || spare && spare.Held;
         bool Working => shop && !shop.Paused && !shop.PanelOpen && !shop.Player.Suspended && isActiveAndEnabled;
 
-        public void Build(WorkshopShift owner)
+        public WorkshopGrab WornBladeGrab => worn;
+        public WorkshopGrab SpareBladeGrab => spare;
+        public WorkshopPushButton ArmKeyButton => key ? key.GetComponent<WorkshopPushButton>() : null;
+        public WorkshopPushButton SweepKeyButton => sweepKey ? sweepKey.GetComponent<WorkshopPushButton>() : null;
+
+        public void Build(WorkshopShift owner, WorkshopCartController cartRepo = null)
         {
             shop=owner;
             car=owner.FirstCar;
@@ -77,23 +89,27 @@ namespace CarRepair
             mount=Node(pivot,"Blade clip",Clip-Spindle).transform;
             cartCounter=owner.Cart.Find("Counter").GetComponent<BoxCollider>();
             var counter=cartCounter.bounds;
-            tray=Node(owner.Cart,"Wiper blade rest",new Vector3(.275f,owner.Cart.InverseTransformPoint(new Vector3(counter.center.x,counter.max.y,counter.center.z)).y+.009f,.26f)).transform;
+            Vector3 trayLocal=new Vector3(.200f,owner.Cart.InverseTransformPoint(new Vector3(counter.center.x,counter.max.y,counter.center.z)).y+.009f,.26f);
+            tray=cartRepo != null ? cartRepo.Own(owner.Cart,"Wiper blade rest",trayLocal) : Node(owner.Cart,"Wiper blade rest",trayLocal).transform;
             WorkshopMenuStyle.StockSlot(tray,new Vector3(0,-.007f,0),.044f,.352f);
-            WorkshopMenuStyle.StockSlot(tray,new Vector3(.053f,-.007f,0),.044f,.352f);
+            WorkshopMenuStyle.StockSlot(tray,new Vector3(.080f,-.007f,0),.044f,.352f);
             newStockLabel=WorkshopMenuStyle.StockLabel(tray,new Vector3(0,-.0068f,-.201f),.016f,-90f);
-            usedStockLabel=WorkshopMenuStyle.StockLabel(tray,new Vector3(.055f,-.0068f,-.201f),.016f,-90f);
+            usedStockLabel=WorkshopMenuStyle.StockLabel(tray,new Vector3(.080f,-.0068f,-.201f),.016f,-90f);
             WorkshopLocale.Changed+=RefreshStockLabel;
             RefreshStockLabel();
             worn=Blade("Worn wiper blade",true);
             spare=Blade("Replacement wiper blade",false);
+            if (cartRepo != null)
+            {
+                cartRepo.RegisterOwned(worn.gameObject);
+                cartRepo.RegisterOwned(spare.gameObject);
+            }
             worn.AllowRayGrab=true; worn.MaxRayGrabDistance=2.15f;
             spare.AllowRayGrab=true; spare.MaxRayGrabDistance=2.15f;
             bladeFitGhost=new PartFitGhost(mount,spare.transform);
             DockOnCart(spare,0);
-            worn.CanGrab=()=>step==Step.Remove && Working;
-            worn.LockedPrompt=WorkshopLocale.Tr("Trigger the orange button first to lift arm & unclip","先按橙键抬起雨刷臂并松开卡扣");
-            spare.CanGrab=()=>step==Step.Fit && Working;
-            spare.LockedPrompt=WorkshopLocale.Tr("Remove the worn wiper blade from the glass first","请先拆下前挡风玻璃上的旧雨刷片");
+            worn.CanGrab=()=>step>=Step.Remove && Working;
+            spare.CanGrab=()=>spareDispensed && step==Step.Fit && Working;
             key=Box(transform,"Wiper control",Vector3.zero,new Vector3(.085f,.046f,.068f),Amber);
             key.GetComponent<MeshFilter>().sharedMesh=WorkshopToolModels.MakeBevelButtonMesh(Vector3.one);
             key.GetComponent<Renderer>().sharedMaterial=WorkshopToolModels.SafetyOrange;
@@ -127,8 +143,9 @@ namespace CarRepair
 
         void RefreshStockLabel()
         {
-            newStockLabel.text=WorkshopLocale.Tr("NEW","新件");
-            usedStockLabel.text=WorkshopLocale.Tr("USED","旧件");
+            if (newStockLabel) { WorkshopLocale.Apply(newStockLabel); newStockLabel.text=WorkshopLocale.Tr("NEW","新件"); }
+            if (usedStockLabel) { WorkshopLocale.Apply(usedStockLabel); usedStockLabel.text=WorkshopLocale.Tr("USED","旧件"); }
+            if (key && sweepKey) Refresh();
         }
 
         void BuildStreaks()
@@ -137,8 +154,11 @@ namespace CarRepair
             var projector=glass.gameObject.AddComponent<MeshCollider>();
             projector.sharedMesh=glass.GetComponent<MeshFilter>().sharedMesh;
             Physics.SyncTransforms();
-            streakInk=new Material(Shader.Find("Universal Render Pipeline/Unlit"))
-                { name="Wiper residue", color=new Color32(185,205,206,255) };
+            var unlitShader=Shader.Find("Universal Render Pipeline/Unlit");
+            var inkTemplate=Resources.Load<Material>("WorkshopDisplayInk");
+            streakInk=unlitShader
+                ? new Material(unlitShader) { name="Wiper residue", color=new Color32(185,205,206,255) }
+                : new Material(inkTemplate) { name="Wiper residue", color=new Color32(185,205,206,255) };
             streaks=new LineRenderer[3];
             for(int i=0;i<streaks.Length;i++)
             {
@@ -187,18 +207,42 @@ namespace CarRepair
             pivot.rotation=car.Frame.rotation*Quaternion.AngleAxis(angle,axis);
         }
 
+        bool HoodBlocksWiper()
+        {
+            if (shop && shop.ActiveJob is FirstSedanJob fs && fs.HoodOpen)
+            {
+                shop.Inform(WorkshopLocale.Tr("Close the front hood before servicing the windscreen wipers.", "请先合上引擎盖再操作前挡雨刷。"));
+                return true;
+            }
+            return false;
+        }
+
+        public void SetSpareDispensed(bool dispensed)
+        {
+            if (!dispensed && step >= Step.Lower) return;
+            spareDispensed = dispensed;
+            if (spare && step < Step.Lower)
+            {
+                DockOnCart(spare, 0);
+                spare.gameObject.SetActive(dispensed);
+            }
+            Refresh();
+            StateChanged?.Invoke();
+        }
+
         internal void Operate()
         {
-            if(!Working) return;
+            if(!Working || HoodBlocksWiper()) return;
             switch(step)
             {
-                case Step.Lift: SetArm(LiftAxis,43); step=Step.Clip; WorkshopAtmosphere.PlayUiClick(); break;
-                case Step.Clip: step=Step.Remove; WorkshopAtmosphere.PlayRatchetClick(); break;
+                case Step.Lift: SetArm(LiftAxis,43); step=Step.Clip; FaultObserved?.Invoke(); break;
+                case Step.Clip: step=Step.Remove; WorkshopAtmosphere.PlayRatchetClick(); FaultObserved?.Invoke(); break;
                 case Step.Lower: SetArm(LiftAxis,0); step=Step.Test; WorkshopAtmosphere.PlayHoodClunk(); break;
                 default: return;
             }
             shop.Player.Pulse(mount,.20f,.045f);
             Refresh();
+            StateChanged?.Invoke();
         }
 
         void OnBladeReleased(WorkshopGrab part)
@@ -206,31 +250,39 @@ namespace CarRepair
             float distance=Vector3.Distance(part.transform.position,mount.position);
             if(part==worn)
             {
-                if(step==Step.Remove && distance>.07f)
+                if(step==Step.Remove && distance<=.07f)
                 {
-                    DockOnCart(worn,.053f);
-                    step=Step.Fit;
-                }
-                else worn.Dock(mount,Vector3.zero,Quaternion.identity);
-            }
-            else if(step==Step.Fit)
-            {
-                shop.RecordInstallAttempt();
-                if(distance<.24f)
-                {
-                    spare.Dock(mount,Vector3.zero,Quaternion.identity);
-                    ((FirstSedanJob)shop.ActiveJob).ClearPartFeedback(mount);
-                    shop.Player.Pulse(mount,.28f,.05f);
-                    step=Step.Lower;
-                }
-                else if(PartPlacementHelper.IsNearCartOrBin(shop,part.transform.position))
-                {
-                    DockOnCart(spare,0);
+                    worn.Dock(mount,Vector3.zero,Quaternion.identity);
                 }
                 else
                 {
-                    spare.ReturnHome=_=>DockOnCart(spare,0);
-                    spare.DropFreely(shop.Player);
+                    if(step==Step.Remove) step=Step.Fit;
+                    worn.ReturnHome=_=>DockOnCart(worn,.080f);
+                    if(PartPlacementHelper.IsNearScrapBin(shop,part.transform.position,out var binRoot))
+                    {
+                        var binSlot=binRoot.Find("__ScrapRestSlot") ?? Node(binRoot,"__ScrapRestSlot",new Vector3(0f,.42f,0f)).transform;
+                        worn.Dock(binSlot,Vector3.zero,Quaternion.Euler(0,90,0));
+                        WorkshopAtmosphere.PlayHoodClunk();
+                    }
+                    else
+                    {
+                        DockOnCart(worn,.080f);
+                        WorkshopAtmosphere.PlayUiClick();
+                    }
+                }
+            }
+            else if(step==Step.Fit)
+            {
+                if(distance<.36f)
+                {
+                    shop.RecordInstallAttempt();
+                    spare.Dock(mount,Vector3.zero,Quaternion.identity);
+                    shop.Player.Pulse(mount,.28f,.05f);
+                    step=Step.Lower;
+                }
+                else
+                {
+                    DockOnCart(spare,0);
                 }
             }
             else
@@ -238,6 +290,7 @@ namespace CarRepair
                 DockOnCart(spare,0);
             }
             Refresh();
+            StateChanged?.Invoke();
         }
 
         void DockOnCart(WorkshopGrab blade,float x)
@@ -251,10 +304,12 @@ namespace CarRepair
 
         void Test()
         {
-            if(!Working || step!=Step.Lift && step!=Step.Test) return;
+            if(!Working || HoodBlocksWiper() || step!=Step.Lift && step!=Step.Test) return;
             bool fitted=step==Step.Test;
+            if(!fitted) FaultObserved?.Invoke();
             step=fitted ? Step.Sweeping : Step.FaultSweep;
             Refresh();
+            StateChanged?.Invoke();
             StartCoroutine(Sweep(fitted));
         }
 
@@ -283,6 +338,7 @@ namespace CarRepair
                 WorkshopAtmosphere.CelebrateStep(mount.position);
             }
             Refresh();
+            StateChanged?.Invoke();
         }
         void MoveCompanion(float angle)
         {
@@ -311,6 +367,14 @@ namespace CarRepair
 
         void Refresh()
         {
+            if (worn)
+                worn.LockedPrompt = step < Step.Remove
+                    ? WorkshopLocale.Tr("Trigger the orange button first to lift arm & unclip", "先按橙键抬起雨刷臂并松开卡扣")
+                    : null;
+            if (spare)
+                spare.LockedPrompt = step < Step.Fit
+                    ? WorkshopLocale.Tr("Remove the worn wiper blade from the glass first", "请先拆下前挡风玻璃上的旧雨刷片")
+                    : null;
             bool showKey=step==Step.Lift || step==Step.Clip || step==Step.Lower;
             bool showSweep=step==Step.Lift || step==Step.Test;
             key.SetActive(showKey);
@@ -321,6 +385,7 @@ namespace CarRepair
                 keyTag.gameObject.SetActive(showKey);
                 keyTag.transform.SetPositionAndRotation(key.transform.position+Vector3.up*.055f,
                     Quaternion.LookRotation(-car.Frame.forward,Vector3.up));
+                WorkshopLocale.Apply(keyTag);
                 keyTag.text = step == Step.Lift ? WorkshopLocale.Tr("Lift arm","抬起雨刷臂")
                     : step == Step.Clip ? WorkshopLocale.Tr("Unclip blade","松开卡扣")
                     : WorkshopLocale.Tr("Lower arm","放下雨刷臂");
@@ -330,6 +395,8 @@ namespace CarRepair
                 sweepTag.gameObject.SetActive(showSweep);
                 sweepTag.transform.SetPositionAndRotation(sweepKey.transform.position+Vector3.up*.055f,
                     Quaternion.LookRotation(-car.Frame.forward,Vector3.up));
+                WorkshopLocale.Apply(sweepTag);
+                sweepTag.text = WorkshopLocale.Tr("Test sweep","试刮测试");
             }
         }
         void OnDestroy()

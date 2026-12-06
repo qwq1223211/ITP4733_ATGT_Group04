@@ -52,9 +52,17 @@ namespace CarRepair
         public Panel[] panels;
         public Panel Find(string panelName)
         {
-            foreach (var panel in panels)
-                if (panel.name == panelName) return panel;
+            if (TryFind(panelName, out var panel)) return panel;
             throw new InvalidOperationException("Missing baked tool contact geometry for " + panelName);
+        }
+
+        public bool TryFind(string panelName, out Panel panel)
+        {
+            if (panels != null)
+                foreach (var item in panels)
+                    if (item != null && item.name == panelName) { panel = item; return true; }
+            panel = null;
+            return false;
         }
 
         void OnDisable()

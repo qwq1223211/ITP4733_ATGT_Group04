@@ -16,6 +16,8 @@ namespace CarRepair
         readonly System.Collections.Generic.List<Collider> lampColliders = new System.Collections.Generic.List<Collider>();
         readonly System.Collections.Generic.List<GameObject> ratchetSlotVisuals = new System.Collections.Generic.List<GameObject>();
         readonly System.Collections.Generic.List<GameObject> lampSlotVisuals = new System.Collections.Generic.List<GameObject>();
+        readonly System.Collections.Generic.List<Renderer> ratchetAllRenderers = new System.Collections.Generic.List<Renderer>();
+        readonly System.Collections.Generic.List<Renderer> lampAllRenderers = new System.Collections.Generic.List<Renderer>();
         Renderer lampLensRenderer;
         WorkshopPushButton pawl;
         Transform selector;
@@ -24,12 +26,12 @@ namespace CarRepair
         Light beam;
         AudioSource click;
         AudioClip clip;
-        Renderer ratchetBinding;
-        Material normalBinding, brightBinding;
+        Renderer ratchetBinding, lampBinding;
+        Material normalBinding, normalLampBinding, brightBinding;
+        bool ratchetHolsterHaptic, lampHolsterHaptic;
+        const float HolsterSnapRadius = .38f;
         TMPro.TextMeshPro pocketCue;
         bool shownCue;
-        bool firstSedan, pocketed;
-        Transform firstTray;
         float cueEnd;
         public Transform Tip { get; private set; }
         public Transform RatchetSlot { get; private set; }
@@ -39,8 +41,9 @@ namespace CarRepair
         internal WorkshopHandInteractor RatchetHand => RatchetHeld ? ratchet.firstInteractorSelecting as WorkshopHandInteractor : null;
         internal bool TriggerHeld => RatchetHeld && ratchet.firstInteractorSelecting is WorkshopHandInteractor hand && hand.TriggerHeld;
         internal Transform Lever => selector;
-        public bool Stowed => ratchet && !ratchet.Held && !ratchet.Dropped && !ratchet.Pulling && (firstSedan ||
-            lamp && !lamp.Held && !lamp.Dropped && !lamp.Pulling && ratchet.transform.parent == RatchetSlot && lamp.transform.parent == LampSlot);
+        public bool Stowed => ratchet && !ratchet.Held && !ratchet.Dropped && !ratchet.Pulling &&
+            lamp && !lamp.Held && !lamp.Dropped && !lamp.Pulling &&
+            ratchet.transform.parent == RatchetSlot && lamp.transform.parent == LampSlot;
         public bool IsTool(IXRSelectInteractable target) => ReferenceEquals(target,ratchet) || ReferenceEquals(target,lamp);
         public bool IsSwitch(IXRInteractable target) => ReferenceEquals(target,pawl);
 
@@ -51,7 +54,9 @@ namespace CarRepair
             RatchetSlot = Slot("Ratchet holster", Orange, ratchetSlotVisuals);
             LampSlot = Slot("Inspection lamp holster", new Color32(89,178,173,255), lampSlotVisuals);
             ratchetBinding = RatchetSlot.Find("Slot binding").GetComponent<Renderer>();
+            lampBinding = LampSlot.Find("Slot binding").GetComponent<Renderer>();
             normalBinding = ratchetBinding.sharedMaterial;
+            normalLampBinding = lampBinding.sharedMaterial;
             brightBinding = WorkshopProps.Finish(new Color32(255,232,122,255));
             pocketCue = WorkshopProps.Label(RatchetSlot,WorkshopLocale.Tr("RATCHET","棘轮"),Vector3.up*.104f,.015f);
             WorkshopLocale.Apply(pocketCue);
@@ -69,13 +74,11 @@ namespace CarRepair
 
         Transform Slot(string name,Color piping,System.Collections.Generic.List<GameObject> visuals)
         {
-            // Sleek, low-profile waist clip holster so it stays unobtrusive when looking down in VR.
+            // Ultra-slim hip clip holster so it stays out of the player's downward peripheral vision in VR.
             Transform slot = WorkshopProps.Node(transform,name,Vector3.zero).transform;
-            visuals.Add(Box(slot,"Reinforced backing",new Vector3(0,-.022f,-.020f),new Vector3(.052f,.068f,.008f),Dark));
-            visuals.Add(Box(slot,"Webbing loop",new Vector3(0,-.034f,.008f),new Vector3(.048f,.016f,.010f),Dark));
-            visuals.Add(Box(slot,"Left strap",new Vector3(-.022f,-.034f,-.006f),new Vector3(.007f,.016f,.030f),Dark));
-            visuals.Add(Box(slot,"Right strap",new Vector3(.022f,-.034f,-.006f),new Vector3(.007f,.016f,.030f),Dark));
-            visuals.Add(Box(slot,"Slot binding",new Vector3(0,-.027f,.014f),new Vector3(.048f,.0035f,.0035f),piping));
+            visuals.Add(Box(slot,"Reinforced backing",new Vector3(0,-.016f,-.016f),new Vector3(.032f,.038f,.005f),Dark));
+            visuals.Add(Box(slot,"Webbing loop",new Vector3(0,-.024f,.005f),new Vector3(.030f,.010f,.007f),Dark));
+            visuals.Add(Box(slot,"Slot binding",new Vector3(0,-.020f,.009f),new Vector3(.030f,.0030f,.0030f),piping));
             return slot;
         }
 
@@ -122,6 +125,8 @@ namespace CarRepair
             setting.color = new Color32(20,26,30,255);
             setting.fontStyle = TMPro.FontStyles.Bold;
             item.SetActive(true);
+            ratchetAllRenderers.Clear();
+            ratchetAllRenderers.AddRange(item.GetComponentsInChildren<Renderer>(true));
             WorkshopLocale.Apply(setting);
             SetDirection(false);
             // WorkshopGrab.Awake resets grab defaults on first activation; restore fixed tool settings.
@@ -155,6 +160,8 @@ namespace CarRepair
             lamp.colliders.Add(handle);
             lampColliders.Add(PhysicalBox(t,"Lamp head contact",new Vector3(0,0,.063f),new Vector3(.050f,.050f,.042f)));
             item.SetActive(true);
+            lampAllRenderers.Clear();
+            lampAllRenderers.AddRange(item.GetComponentsInChildren<Renderer>(true));
             lamp.useDynamicAttach = false;
             lamp.attachEaseInTime = 0f;
             lamp.retainTransformParent = false;
@@ -186,6 +193,20 @@ namespace CarRepair
                 if (visuals[i] && visuals[i].activeSelf != active) visuals[i].SetActive(active);
         }
 
+        static void SetRenderersEnabled(System.Collections.Generic.List<Renderer> renderers, bool enabled)
+        {
+            for (int i = 0; i < renderers.Count; i++)
+                if (renderers[i] && renderers[i].enabled != enabled) renderers[i].enabled = enabled;
+        }
+
+        bool IsAnyHandNear(Vector3 slotPos, float radius)
+        {
+            float r2 = radius * radius;
+            if (player.LeftHand && (player.LeftHand.position - slotPos).sqrMagnitude <= r2) return true;
+            if (player.RightHand && (player.RightHand.position - slotPos).sqrMagnitude <= r2) return true;
+            return false;
+        }
+
         WorkshopGrab Configure(GameObject item,bool isRatchet)
         {
             var grab = WorkshopProps.Grab(item,Release);
@@ -196,7 +217,7 @@ namespace CarRepair
             grab.attachTransform = WorkshopProps.Node(item.transform,"Palm grip",
                 isRatchet ? Vector3.zero : new Vector3(0,.016f,-.010f)).transform;
             grab.retainTransformParent = false;
-            grab.selectEntered.AddListener(args => { if (click && clip) click.PlayOneShot(clip,.22f); });
+            grab.selectEntered.AddListener(args => { if (WorkshopAtmosphere.SoundEnabled && click && clip) click.PlayOneShot(clip,.22f); });
             return grab;
         }
 
@@ -204,7 +225,12 @@ namespace CarRepair
         {
             SetDirection(!Loosen);
             player.Pulse(selector,.22f,.045f);
-            if (click && clip) click.PlayOneShot(clip,.42f);
+            if (WorkshopAtmosphere.SoundEnabled && click && clip) click.PlayOneShot(clip,.42f);
+        }
+
+        internal void SyncDirection(bool loosen)
+        {
+            if (Loosen != loosen) SetDirection(loosen);
         }
 
         void SetDirection(bool loosen)
@@ -218,46 +244,16 @@ namespace CarRepair
         void HomeDock(WorkshopGrab item)
         {
             if (!item || item.Held) return;
-            if (firstSedan && item == ratchet) ReturnFirstRatchet();
-            else Dock(item, item == ratchet ? RatchetSlot : LampSlot);
+            Dock(item, item == ratchet ? RatchetSlot : LampSlot);
         }
 
         void Release(WorkshopGrab item)
         {
-            var pos = item.transform.position;
-            if (firstSedan && item == ratchet)
-            {
-                var leftDistance = (LampSlot.position - pos).sqrMagnitude;
-                var rightDistance = (RatchetSlot.position - pos).sqrMagnitude;
-                if (Mathf.Min(leftDistance, rightDistance) < .22f * .22f)
-                {
-                    pocketed = true;
-                    Dock(item, leftDistance < rightDistance ? LampSlot : RatchetSlot);
-                    if (click && clip) click.PlayOneShot(clip, .55f);
-                    return;
-                }
-                if (!player.NaturalDropTools || (firstTray && (firstTray.position - pos).sqrMagnitude < .26f * .26f))
-                {
-                    ReturnFirstRatchet();
-                    if (click && clip) click.PlayOneShot(clip, .55f);
-                    return;
-                }
-                pocketed = false;
-                item.DropFreely(player);
-                SyncToolColliders(item, item == ratchet ? ratchetColliders : lampColliders);
-                return;
-            }
+            // Zero-crouch UX: belt tools (ratchet & inspection lamp) always snap cleanly back to the hip holster when released!
             Transform homeSlot = item == ratchet ? RatchetSlot : LampSlot;
-            if (!player.NaturalDropTools || (homeSlot.position - pos).sqrMagnitude < .24f * .24f)
-            {
-                Dock(item, homeSlot);
-                if (click && clip) click.PlayOneShot(clip, .55f);
-            }
-            else
-            {
-                item.DropFreely(player);
-                SyncToolColliders(item, item == ratchet ? ratchetColliders : lampColliders);
-            }
+            Dock(item, homeSlot);
+            player.Pulse(homeSlot, .22f, .035f);
+            if (WorkshopAtmosphere.SoundEnabled && click && clip) click.PlayOneShot(clip, .55f);
         }
 
         internal void ApplyUpgrades(ShiftRun run)
@@ -283,51 +279,6 @@ namespace CarRepair
             }
         }
 
-        public void SetFirstSedanTools(bool enabled)
-        {
-            if (firstSedan==enabled || !ratchet || !lamp) return;
-            if (ratchet.Held) ratchet.interactionManager.CancelInteractableSelection((IXRSelectInteractable)ratchet);
-            if (lamp.Held) lamp.interactionManager.CancelInteractableSelection((IXRSelectInteractable)lamp);
-            firstSedan=enabled;
-            ratchet.attachTransform.localPosition=Vector3.zero;
-            firstTray=null;
-            pocketed=false;
-            lamp.gameObject.SetActive(!enabled);
-            ratchet.gameObject.SetActive(!enabled);
-            pawl.enabled=!enabled;
-            SetDirection(false);
-            Dock(ratchet,RatchetSlot);
-            Dock(lamp,LampSlot);
-        }
-
-        public void PlaceFirstRatchet(Transform tray)
-        {
-            if (!firstSedan || !ratchet) return;
-            firstTray=tray;
-            if (!tray && ratchet.Held)
-            {
-                ratchet.interactionManager.CancelInteractableSelection((IXRSelectInteractable)ratchet);
-                pocketed=true;
-                Dock(ratchet,RatchetSlot);
-            }
-            if (!ratchet.Held && !pocketed) ReturnFirstRatchet();
-        }
-
-        void ReturnFirstRatchet()
-        {
-            pocketed=false;
-            if (firstTray)
-            {
-                ratchet.gameObject.SetActive(true);
-                ratchet.Dock(firstTray,Vector3.zero,Quaternion.identity);
-            }
-            else
-            {
-                Dock(ratchet,RatchetSlot);
-                ratchet.gameObject.SetActive(false);
-            }
-        }
-
         static void Dock(WorkshopGrab tool,Transform slot)
         {
             if (tool && !tool.Held) tool.Dock(slot,Vector3.zero,HolsteredRotation);
@@ -338,8 +289,6 @@ namespace CarRepair
             if (!tool || !slot || tool.Held || tool.Dropped || tool.Pulling || tool.transform.parent != slot) return;
             var pose = tool.GetTargetPose();
             var rotation = slot.rotation * HolsteredRotation;
-            // XRGrabInteractable applies a dirty world target on the next physics or dynamic tick.
-            // Rebase it when the holster moves, including the first station warp in the same frame as Dock.
             if ((pose.position-slot.position).sqrMagnitude > .00000001f || Quaternion.Angle(pose.rotation,rotation) > .03f ||
                 tool.transform.localPosition.sqrMagnitude > .00000001f || Quaternion.Angle(tool.transform.localRotation,HolsteredRotation) > .03f)
                 tool.Dock(slot,Vector3.zero,HolsteredRotation);
@@ -347,11 +296,10 @@ namespace CarRepair
 
         public void Recall()
         {
-            if (firstSedan)
-            {
-                if (!ratchet.Held && (!pocketed || ratchet.Dropped)) ReturnFirstRatchet();
-                return;
-            }
+            if (ratchet && ratchet.Held && ratchet.interactionManager)
+                ratchet.interactionManager.CancelInteractableSelection((IXRSelectInteractable)ratchet);
+            if (lamp && lamp.Held && lamp.interactionManager)
+                lamp.interactionManager.CancelInteractableSelection((IXRSelectInteractable)lamp);
             Dock(ratchet,RatchetSlot);
             Dock(lamp,LampSlot);
         }
@@ -371,7 +319,7 @@ namespace CarRepair
             if (shownCue || ratchet.Held) return;
             shownCue = true;
             cueEnd = Time.unscaledTime + 2.6f;
-            if (click && clip) click.PlayOneShot(clip,.48f);
+            if (WorkshopAtmosphere.SoundEnabled && click && clip) click.PlayOneShot(clip,.48f);
         }
 
         internal void Follow(Transform head,float floor,Quaternion torsoYaw)
@@ -381,34 +329,49 @@ namespace CarRepair
             float height = Mathf.Min(baseHeight + Mathf.Clamp(player.BeltHeight,-.14f,.28f), Mathf.Max(.48f, head.position.y - floor - .36f));
             transform.SetPositionAndRotation(player.WaistPosition(floor+height),torsoYaw);
             bool seated = player && player.IsSeatedInCabin;
-            float x = seated ? .235f : (player.BeltFront ? .145f : .205f);
-            float z = seated ? .175f : (player.BeltFront ? .255f : .09f);
-            float seatDrop = seated ? -.10f : 0f;
+            float x = seated ? .300f : (player.BeltFront ? .215f : .275f);
+            float z = seated ? .040f : (player.BeltFront ? .140f : .000f);
+            float seatDrop = seated ? -.14f : -.03f;
             int sign = player.LeftHanded ? -1 : 1;
             RatchetSlot.localPosition = new Vector3(x * sign, seatDrop, z);
             LampSlot.localPosition = new Vector3(-x * sign, seatDrop, z);
             RatchetSlot.position=player.FitPocket(RatchetSlot.position);
             LampSlot.position=player.FitPocket(LampSlot.position);
             FollowSlot(ratchet,RatchetSlot);
-            if (firstSedan && pocketed) FollowSlot(ratchet,LampSlot);
             FollowSlot(lamp,LampSlot);
-            SyncToolColliders(ratchet, ratchetColliders);
-            SyncToolColliders(lamp, lampColliders);
-            // Keep the ratchet ALWAYS visible & reachable at the hip/thigh pocket even when seated in the cabin
-            // (so unscrewing Car #2's under-dash trim screws while seated is effortless and the wrench can NEVER vanish!).
-            bool showRatchetPocket = !firstSedan || (ratchet && ratchet.Held) || (pocketed && ratchet && ratchet.transform.parent == RatchetSlot);
-            bool showLampPocket = !seated && (!firstSedan || (pocketed && ratchet && ratchet.transform.parent == LampSlot));
+
+            // Into-the-Radius / Half-Life: Alyx smart holster visibility:
+            // When seated or looking steeply downward (>25 deg) with hands away from the hips (>34cm),
+            // hide stowed holster webbing & tool meshes so they NEVER obstruct downward cabin/engine sightlines,
+            // while keeping grab colliders 100% ACTIVE for effortless blind-grabbing and instant pop-in as a hand approaches!
+            bool ratchetStowed = ratchet && !ratchet.Held && !ratchet.Dropped && !ratchet.Pulling && ratchet.transform.parent == RatchetSlot;
+            bool lampStowed = lamp && !lamp.Held && !lamp.Dropped && !lamp.Pulling && lamp.transform.parent == LampSlot;
+            bool lookingDown = head.forward.y < -.42f;
+            bool showCueNow = ratchet && !ratchet.Held && Time.unscaledTime < cueEnd;
+            bool handNearRatchet = IsAnyHandNear(RatchetSlot.position, .34f);
+            bool handNearLamp = IsAnyHandNear(LampSlot.position, .34f);
+            bool hideRatchetVisuals = (seated || lookingDown) && !handNearRatchet && !showCueNow;
+            bool hideLampVisuals = (seated || lookingDown) && !handNearLamp;
+
+            bool showRatchetPocket = !hideRatchetVisuals || !ratchetStowed;
+            bool showLampPocket = !hideLampVisuals || !lampStowed;
+
             SetVisualsActive(ratchetSlotVisuals, showRatchetPocket);
             SetVisualsActive(lampSlotVisuals, showLampPocket);
-            if (ratchet && !firstSedan && !ratchet.gameObject.activeSelf)
-                ratchet.gameObject.SetActive(true);
-            if (lamp && !firstSedan)
+            if (ratchet)
             {
-                bool showLamp = !seated || lamp.Held || lamp.Dropped;
-                if (lamp.gameObject.activeSelf != showLamp) lamp.gameObject.SetActive(showLamp);
+                if (!ratchet.gameObject.activeSelf) ratchet.gameObject.SetActive(true);
+                SetRenderersEnabled(ratchetAllRenderers, !ratchetStowed || !hideRatchetVisuals);
             }
+            if (lamp)
+            {
+                if (!lamp.gameObject.activeSelf) lamp.gameObject.SetActive(true);
+                SetRenderersEnabled(lampAllRenderers, !lampStowed || !hideLampVisuals);
+            }
+            SyncToolColliders(ratchet, ratchetColliders);
+            SyncToolColliders(lamp, lampColliders);
             if (beam) beam.enabled = lamp && lamp.Held && player.HandOperational(lamp.firstInteractorSelecting.transform);
-            bool show = ratchet && !ratchet.Held && Time.unscaledTime < cueEnd;
+            bool show = showCueNow;
             if (pocketCue.gameObject.activeSelf != show) pocketCue.gameObject.SetActive(show);
             if (show)
             {
@@ -421,8 +384,32 @@ namespace CarRepair
                 string dirTxt = Loosen ? WorkshopLocale.Tr("LOOSEN","松开") : WorkshopLocale.Tr("TIGHTEN","拧紧");
                 if (setting.text != dirTxt) { WorkshopLocale.Apply(setting); setting.text = dirTxt; }
             }
-            var trim = show && Mathf.Repeat(cueEnd-Time.unscaledTime,.65f) < .40f ? brightBinding : normalBinding;
+            bool ratchetInDropZone = ratchet && ratchet.Held &&
+                (ratchet.transform.position - RatchetSlot.position).sqrMagnitude < HolsterSnapRadius * HolsterSnapRadius;
+            if (ratchetInDropZone && !ratchetHolsterHaptic) player.Pulse(RatchetSlot, .12f, .022f);
+            ratchetHolsterHaptic = ratchetInDropZone;
+
+            bool lampInDropZone = lamp && lamp.Held &&
+                (lamp.transform.position - LampSlot.position).sqrMagnitude < HolsterSnapRadius * HolsterSnapRadius;
+            if (lampInDropZone && !lampHolsterHaptic) player.Pulse(LampSlot, .12f, .022f);
+            lampHolsterHaptic = lampInDropZone;
+
+            var trim = ratchetInDropZone || (show && Mathf.Repeat(cueEnd-Time.unscaledTime,.65f) < .40f) ? brightBinding : normalBinding;
             if (ratchetBinding.sharedMaterial != trim) ratchetBinding.sharedMaterial = trim;
+            if (lampBinding)
+            {
+                var lTrim = lampInDropZone ? brightBinding : normalLampBinding;
+                if (lampBinding.sharedMaterial != lTrim) lampBinding.sharedMaterial = lTrim;
+            }
+        }
+
+        bool IsHandNear(Vector3 worldPos, float radius)
+        {
+            if (!player) return false;
+            float sqr = radius * radius;
+            if (player.LeftHand && (player.LeftHand.position - worldPos).sqrMagnitude <= sqr) return true;
+            if (player.RightHand && (player.RightHand.position - worldPos).sqrMagnitude <= sqr) return true;
+            return false;
         }
     }
 }

@@ -120,13 +120,20 @@ namespace CarRepair
         readonly MechanicalBolt state;
         public readonly Transform Socket;
         internal readonly Transform Head;
-        internal int Steps => state.Steps;
+        public int Steps => state.Steps;
+        public int MaxSteps => state.MaxSteps;
+        public bool IsTight => state.Tight;
+        public bool IsLoose => state.Loose;
         readonly Vector3 start;
+        readonly Quaternion startRot;
+        readonly bool hideHeadWhenLoose;
         public bool Enabled = true;
         public bool FixedStud;
         public bool? SuggestedLoosen;
         public Func<bool,bool> AllowsTurn;
+        public Action<bool> BlockedTurn;
         public bool HasTorqueGauge;
+        readonly LineRenderer guideHalo;
         float triggerDriveTimer;
 
         public SocketFastener(Transform parent, string name, Vector3 local, MechanicalBolt state)
@@ -134,21 +141,113 @@ namespace CarRepair
             this.state = state;
             Socket = MechanicalHardware.Anchor(parent, name, local);
             var washer = Cylinder(Socket, "Captive washer", Vector3.zero, new Vector3(.042f,.003f,.042f), MechanicalHardware.Iron);
+            var washerCol = washer.GetComponent<Collider>();
+            if (washerCol) washerCol.enabled = false;
             washer.GetComponent<Renderer>().sharedMaterial = WorkshopToolModels.DarkGunmetal;
             Head = Cylinder(Socket, "Socket head", Vector3.up * .012f, new Vector3(.028f,.010f,.028f), MechanicalHardware.Steel).transform;
+            var headCol = Head.GetComponent<Collider>();
+            if (headCol) headCol.enabled = false;
             Head.GetComponent<Renderer>().sharedMaterial = WorkshopToolModels.ChromeSteel;
-            // Subtle flush mechanic's torque-seal witness marks that rotate cleanly with bolt travel.
             var wRef = Box(Socket, "Witness reference", new Vector3(0,.0035f,.0165f), new Vector3(.0032f,.0016f,.0055f), MechanicalHardware.Orange);
             wRef.GetComponent<Collider>().enabled = false;
             var wStripe = Box(Head, "Witness stripe", new Vector3(0,1.02f,.14f), new Vector3(.11f,.06f,.28f), MechanicalHardware.Orange);
             wStripe.GetComponent<Collider>().enabled = false;
             start = Head.localPosition;
+            startRot = Quaternion.identity;
+            guideHalo = BuildBoltHalo(Socket);
+            Draw();
+        }
+
+        /// <summary>Wraps an existing vehicle/FBX bolt or nut visual at a socket anchor without duplicating geometry.</summary>
+        public SocketFastener(Transform socketAnchor, Transform existingHeadVisual, MechanicalBolt state, bool hideWhenFullyLoose = false)
+        {
+            this.state = state;
+            Socket = socketAnchor;
+            Head = existingHeadVisual ? existingHeadVisual : MechanicalHardware.Anchor(socketAnchor, "Socket head", Vector3.up * .010f);
+            if (Head.parent != Socket) Head.SetParent(Socket, true);
+            start = Head.localPosition;
+            startRot = Head.localRotation;
+            hideHeadWhenLoose = hideWhenFullyLoose;
+            guideHalo = BuildBoltHalo(Socket);
+            Draw();
+        }
+
+        static Material sharedAmberGlow;
+        internal static Material AmberGlow
+        {
+            get
+            {
+                if (!sharedAmberGlow)
+                {
+                    var sh = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Standard");
+                    sharedAmberGlow = new Material(sh) { name = "BreathingAmberGlow" };
+                    Color c = new Color(1f, .68f, .16f, 1f);
+                    if (sharedAmberGlow.HasProperty("_BaseColor")) sharedAmberGlow.SetColor("_BaseColor", c);
+                    if (sharedAmberGlow.HasProperty("_Color")) sharedAmberGlow.SetColor("_Color", c);
+                }
+                return sharedAmberGlow;
+            }
+        }
+
+        static LineRenderer BuildBoltHalo(Transform socket)
+        {
+            if (!socket) return null;
+            var go = new GameObject("Bolt breathing halo") { layer = 2 };
+            go.transform.SetParent(socket, false);
+            go.transform.localPosition = Vector3.up * .005f;
+            go.transform.localRotation = Quaternion.identity;
+            var lr = go.AddComponent<LineRenderer>();
+            lr.useWorldSpace = false;
+            lr.loop = true;
+            const int segs = 18;
+            lr.positionCount = segs;
+            lr.startWidth = lr.endWidth = .0030f;
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lr.receiveShadows = false;
+            lr.sharedMaterial = AmberGlow;
+            for (int i = 0; i < segs; i++)
+            {
+                float a = i * Mathf.PI * 2f / segs;
+                lr.SetPosition(i, new Vector3(Mathf.Cos(a) * .026f, 0f, Mathf.Sin(a) * .026f));
+            }
+            lr.enabled = false;
+            return lr;
+        }
+
+        public void RefreshBreathingHalo()
+        {
+            if (!guideHalo) return;
+            bool active = Enabled && !FixedStud && Socket && Socket.gameObject.activeInHierarchy && SuggestedLoosen.HasValue;
+            if (active)
+            {
+                bool wantLoose = SuggestedLoosen.Value;
+                bool incomplete = wantLoose ? !IsLoose : !IsTight;
+                if (incomplete && AllowsTurn != null && !AllowsTurn(wantLoose)) incomplete = false;
+                active = incomplete;
+                if (active)
+                {
+                    float w = .0026f + .0018f * (.5f + .5f * Mathf.Sin(Time.unscaledTime * 4.8f));
+                    guideHalo.startWidth = guideHalo.endWidth = w;
+                    guideHalo.sharedMaterial = wantLoose ? AmberGlow : OverhaulPartLibrary.DashGreenGlow;
+                }
+            }
+            if (guideHalo.enabled != active) guideHalo.enabled = active;
+        }
+
+        public void SetTightImmediate(bool tight)
+        {
+            state.SetTightImmediate(tight);
             Draw();
         }
 
         public bool Turn(bool loosen)
         {
-            if (FixedStud || (AllowsTurn != null && !AllowsTurn(loosen))) return false;
+            if (FixedStud) return false;
+            if (AllowsTurn != null && !AllowsTurn(loosen))
+            {
+                BlockedTurn?.Invoke(loosen);
+                return false;
+            }
             bool changed = state.Turn(loosen);
             Draw();
             return changed;
@@ -174,16 +273,39 @@ namespace CarRepair
             Transform tool, bool loosen)
         {
             SocketFastener nearest=null, candidate=null;
-            float near=.17f, best=.108f;
-            foreach(var bolt in fasteners)
+            float near=.19f, best=.148f;
+            bool triggerHeld = shop.Player.RatchetTrigger;
+            // Wrench-grade sticky bolt lock: if the player already seated on a bolt and is actively holding Trigger
+            // (and the bolt has not yet reached its limit), NEVER let an adjacent bolt steal the lock while within 14.5cm!
+            if (engaged != null && engaged.Enabled && !engaged.FixedStud && engaged.Socket && engaged.Socket.gameObject.activeInHierarchy)
             {
-                if (!bolt.Enabled || !bolt.Socket.gameObject.activeInHierarchy) continue;
-                float distance=Vector3.Distance(tool.position,bolt.Head.position+bolt.Socket.up*.008f);
-                if (distance<near) { nearest=bolt; near=distance; }
-                bool alreadySeated=bolt==engaged;
-                if (bolt.FixedStud || distance>=best || distance>=(alreadySeated ? .108f : .090f) ||
-                    Vector3.Dot(tool.up,bolt.Socket.up)<(alreadySeated ? .24f : .30f)) continue;
-                candidate=bolt; best=distance;
+                bool engLoosen = engaged.SuggestedLoosen ?? loosen;
+                bool engAtLimit = engLoosen ? engaged.state.Steps == 0 : engaged.state.Tight;
+                float engDist = Vector3.Distance(tool.position, engaged.Head.position + engaged.Socket.up * .008f);
+                float engDot = Vector3.Dot(tool.up, engaged.Socket.up);
+                if (triggerHeld && !engAtLimit && engDist < .145f && engDot >= -.08f)
+                {
+                    candidate = engaged;
+                    best = engDist;
+                }
+            }
+            if (candidate == null)
+            {
+                foreach(var bolt in fasteners)
+                {
+                    if (!bolt.Enabled || !bolt.Socket.gameObject.activeInHierarchy) continue;
+                    float distance=Vector3.Distance(tool.position,bolt.Head.position+bolt.Socket.up*.008f);
+                    if (distance<near) { nearest=bolt; near=distance; }
+                    bool alreadySeated=bolt==engaged;
+                    // Generous hysteresis: engage at <=10.5cm, stay magnetically locked up to 14.5cm & wide wrist tilt
+                    // with -4.5cm sticky bias on the currently seated bolt so dense lug/valve-cover clusters never chatter!
+                    float limitDist = alreadySeated ? .145f : .105f;
+                    float limitDot  = alreadySeated ? -.08f : .16f;
+                    float scoreDist = alreadySeated ? Mathf.Max(0f, distance - .045f) : distance;
+                    if (bolt.FixedStud || scoreDist>=best || distance>=limitDist ||
+                        Vector3.Dot(tool.up,bolt.Socket.up)<limitDot) continue;
+                    candidate=bolt; best=scoreDist;
+                }
             }
             if (candidate!=engaged)
             {
@@ -199,30 +321,24 @@ namespace CarRepair
                 return;
             }
             // Match Car #1's intuitive ratchet UX: automatically drive in the active disassembly/reassembly direction
-            // so the player is never blocked by forgetting the tiny thumb pawl!
+            // and keep the physical reversing pawl & handle label in sync so visuals never contradict action.
             if (engaged.SuggestedLoosen.HasValue)
-                loosen = engaged.SuggestedLoosen.Value;
-            shop.Player.SeatRatchet(engaged.Head);
-            float gap=Vector3.Distance(tool.position,engaged.Head.position+engaged.Socket.up*.008f);
-            if (gap>.068f || Vector3.Dot(tool.up,engaged.Socket.up)<.28f)
             {
-                stroke.Reset();
-                engaged.triggerDriveTimer=0f;
-                engaged.Draw();
-                feedback.Show(engaged.Socket,tool,shop.Player.Head,WorkshopLocale.Tr("Seat socket on bolt","套筒对准螺母"),0);
-                return;
+                loosen = engaged.SuggestedLoosen.Value;
+                shop.Player.SyncRatchetDirection(loosen);
             }
+            shop.Player.SeatRatchet(engaged.Head);
             var axis=engaged.Socket.InverseTransformDirection(tool.right);
             bool drive=false;
-            if(axis.x*axis.x+axis.z*axis.z>=.06f)
+            if(axis.x*axis.x+axis.z*axis.z>=.04f)
                 drive=stroke.Sample(Mathf.Atan2(axis.x,axis.z)*Mathf.Rad2Deg,loosen);
             float sign=loosen ? -1 : 1;
             bool atLimit=loosen ? engaged.state.Steps==0 : engaged.state.Tight;
-            // Tight footwell / wheel-arch ergonomic assist: while seated on a bolt, holding Trigger ALSO drives a smooth ratchet detent!
+            // Smooth continuous Trigger drive while seated (snappy 0.13s per detent) in addition to natural wrist swinging!
             if (!atLimit && !drive && shop.Player.RatchetTrigger)
             {
                 engaged.triggerDriveTimer += Time.deltaTime;
-                if (engaged.triggerDriveTimer >= .24f)
+                if (engaged.triggerDriveTimer >= .13f)
                 {
                     engaged.triggerDriveTimer = 0f;
                     drive = true;
@@ -234,10 +350,10 @@ namespace CarRepair
             }
             bool returning=stroke.OnReturnStroke;
             bool reverse = engaged.SuggestedLoosen.HasValue && engaged.SuggestedLoosen.Value != loosen;
-            string message=reverse ? (loosen ? WorkshopLocale.Tr("Flip pawl to TIGHTEN","拨动换向拨片至「拧紧」") : WorkshopLocale.Tr("Flip pawl to LOOSEN","拨动换向拨片至「松开」")) :
-                atLimit ? (loosen ? WorkshopLocale.Tr("Fully loose","已完全松开") : WorkshopLocale.Tr("Fully tight","已完全拧紧")) :
-                returning ? WorkshopLocale.Tr("Swing back / Hold Trigger","回摆 或 按扳机") : (loosen ? WorkshopLocale.Tr("Twist / Hold Trigger to loosen","摆手 或 按扳机松开") : WorkshopLocale.Tr("Twist / Hold Trigger to tighten","摆手 或 按扳机拧紧"));
-            float partialFrac = Mathf.Max(stroke.Fraction, Mathf.Clamp01(engaged.triggerDriveTimer / .24f));
+            string message=reverse ? (loosen ? WorkshopLocale.Tr("Flip pawl → TIGHTEN","拨片切至「拧紧」") : WorkshopLocale.Tr("Flip pawl → LOOSEN","拨片切至「松开」")) :
+                atLimit ? (loosen ? WorkshopLocale.Tr("Loose ✓","已松开 ✓") : WorkshopLocale.Tr("Tight ✓","已拧紧 ✓")) :
+                returning ? WorkshopLocale.Tr("Swing back / Trigger","回摆 / 按扳机") : (loosen ? WorkshopLocale.Tr("Twist / Hold Trigger","摆手 / 按住扳机") : WorkshopLocale.Tr("Twist / Hold Trigger","摆手 / 按住扳机"));
+            float partialFrac = Mathf.Max(stroke.Fraction, Mathf.Clamp01(engaged.triggerDriveTimer / .13f));
             float sweep=(atLimit || reverse) ? 0 : sign*(returning ? -RatchetStroke.ReturnAngle : RatchetStroke.DriveAngle)*Mathf.Max(.25f,1-partialFrac);
             if (!engaged.HasTorqueGauge || reverse)
                 feedback.Show(engaged.Socket,tool,shop.Player.Head,message,sweep,reverse ? shop.Player.RatchetLever : null);
@@ -265,9 +381,13 @@ namespace CarRepair
 
         void Draw(float partial=0)
         {
-            float position=Mathf.Clamp(state.Steps+partial,0,2);
-            Head.localPosition = start + Vector3.up * ((2 - position) * .007f);
-            Head.localRotation = Quaternion.Euler(0, position * 29f, 0);
+            if (!Head || !Socket) return;
+            float max = state.MaxSteps;
+            float position = Mathf.Clamp(state.Steps + partial, 0f, max);
+            Head.localPosition = start + Vector3.up * ((max - position) * .007f);
+            Head.localRotation = startRot * Quaternion.Euler(0f, position * 29f, 0f);
+            if (hideHeadWhenLoose)
+                Head.gameObject.SetActive(state.Steps > 0 || Mathf.Abs(partial) > .01f);
         }
     }
 }

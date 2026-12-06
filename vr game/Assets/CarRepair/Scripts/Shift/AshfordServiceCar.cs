@@ -26,6 +26,7 @@ namespace CarRepair
         static readonly Vector3 StayPivot = new Vector3(.620f, .848f, 1.060f);
         readonly Dictionary<string, Binding> bindings = new Dictionary<string, Binding>(StringComparer.Ordinal);
         readonly List<Material> variantMaterials = new List<Material>();
+        static readonly Dictionary<int, Texture2D> cachedCoachworkMaps = new Dictionary<int, Texture2D>();
         Transform bonnetLip;
         Mesh bonnetLipMesh,bonnetSealMesh;
         public Transform Frame => transform;
@@ -33,7 +34,7 @@ namespace CarRepair
         public float BootDegrees { get; private set; }
         public bool HasPart(string group) => bindings.ContainsKey(group);
 
-        internal void Bind(PartAudio sample)
+        public void Bind(PartAudio sample)
         {
             foreach (var r in GetComponentsInChildren<MeshRenderer>(true))
             {
@@ -71,6 +72,52 @@ namespace CarRepair
                 var source = sound.GetComponent<AudioSource>();
                 source.playOnAwake = false; source.spatialBlend = 1; source.dopplerLevel = 0;
             }
+            ApplyAuthenticHardwareFinishes();
+        }
+
+        /// <summary>Ensures door latches/strikers use dark steel and exterior mirror faces use reflective silver glass instead of coachwork paint.</summary>
+        void ApplyAuthenticHardwareFinishes()
+        {
+            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Material mirrorMat = null, latchMat = null;
+            foreach (var r in GetComponentsInChildren<MeshRenderer>(true))
+            {
+                string rn = r.name;
+                bool isMirrorFace = (rn.IndexOf("Mirror", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    (rn.IndexOf("Glass", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     rn.IndexOf("Face", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     rn.IndexOf("Lens", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     rn.IndexOf("Reflect", StringComparison.OrdinalIgnoreCase) >= 0));
+                bool isLatch = rn.IndexOf("Latch", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    rn.IndexOf("Striker", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    rn.IndexOf("DoorLock", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    rn.IndexOf("LockMech", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                if (isMirrorFace)
+                {
+                    if (!mirrorMat && urpLit)
+                    {
+                        mirrorMat = new Material(urpLit) { name = "AuthenticMirrorGlass" };
+                        if (mirrorMat.HasProperty("_BaseColor")) mirrorMat.SetColor("_BaseColor", new Color(.78f, .83f, .86f, 1f));
+                        if (mirrorMat.HasProperty("_Metallic")) mirrorMat.SetFloat("_Metallic", .92f);
+                        if (mirrorMat.HasProperty("_Smoothness")) mirrorMat.SetFloat("_Smoothness", .96f);
+                        variantMaterials.Add(mirrorMat);
+                    }
+                    if (mirrorMat) r.sharedMaterial = mirrorMat;
+                }
+                else if (isLatch)
+                {
+                    if (!latchMat && urpLit)
+                    {
+                        latchMat = new Material(urpLit) { name = "AuthenticDoorLatchSteel" };
+                        if (latchMat.HasProperty("_BaseColor")) latchMat.SetColor("_BaseColor", new Color(.22f, .24f, .27f, 1f));
+                        if (latchMat.HasProperty("_Metallic")) latchMat.SetFloat("_Metallic", .75f);
+                        if (latchMat.HasProperty("_Smoothness")) latchMat.SetFloat("_Smoothness", .55f);
+                        variantMaterials.Add(latchMat);
+                    }
+                    if (latchMat) r.sharedMaterial = latchMat;
+                }
+            }
         }
 
         public Transform Part(string group) => bindings[group].renderer.transform;
@@ -82,7 +129,7 @@ namespace CarRepair
         internal static float DoorAngle(string door,float open) =>
             (door[5]=='L'?1:-1)*(door[4]=='F'?64f:61f)*open;
 
-        internal void SetDoor(string door, float open)
+        public void SetDoor(string door, float open)
         {
             var pivot=DoorPivot(door);
             float angle=DoorAngle(door,open);
@@ -215,18 +262,83 @@ namespace CarRepair
 
         /// <summary>
         /// Clones runtime AutomotiveAtlas coachwork/cabin finishes so Car #2 (Deep Emerald Executive)
-        /// and Car #3 (Pearl White Commercial Service) look unmistakably distinct while keeping full 255K-poly quality.
+        /// and Car #3 (Commercial Fleet Glacier Silver) look unmistakably distinct while keeping
+        /// chrome trim, door hinges, B-pillar latches/strikers, and silver mirror glass 100% authentic
+        /// by preserving the bottom-right hardware palette block of Coachwork_Base.png untouched!
         /// </summary>
+        static Texture2D GetVariantCoachworkTexture(Texture srcTex, int ticketIndex)
+        {
+            if (!srcTex) return null;
+            int key = srcTex.GetInstanceID() ^ (ticketIndex * 397);
+            if (cachedCoachworkMaps.TryGetValue(key, out var cached) && cached) return cached;
+
+            int w = Mathf.Min(srcTex.width, 1024);
+            int h = Mathf.Min(srcTex.height, 1024);
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var prev = RenderTexture.active;
+            Graphics.Blit(srcTex, rt);
+            RenderTexture.active = rt;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true, false) { name = $"{srcTex.name}_Ticket{ticketIndex + 1}" };
+            tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            RenderTexture.active = prev;
+            RenderTexture.ReleaseTemporary(rt);
+
+            var pixels = tex.GetPixels32();
+            bool emerald = ticketIndex == 1;
+            for (int y = 0; y < h; y++)
+            {
+                float v = (float)y / h;
+                int row = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    float u = (float)x / w;
+                    // Bottom-right 3x8 hardware swatch block (u >= 0.502, v <= 0.178):
+                    // contains chrome, rubber, dark steel latches, door hinges, silver mirror glass, red/amber lamps.
+                    // Keep every hardware swatch 100% UNMODIFIED (only recolor the top-left paint swatch cell).
+                    bool inHardwareBlock = u >= .502f && v <= .178f;
+                    bool isPaintSampleCell = u < .568f && v >= .116f;
+                    if (inHardwareBlock && !isPaintSampleCell) continue;
+
+                    Color32 c = pixels[row + x];
+                    // Only recolor coachwork burgundy/rose paint pixels (r > g + 8); keep neutral blacks/greys intact.
+                    if (c.r <= c.g + 8) continue;
+
+                    float r = c.r / 255f, g = c.g / 255f, b = c.b / 255f;
+                    float nr, ng, nb;
+                    if (emerald)
+                    {
+                        // Rich British Racing Emerald Clearcoat (preserves metallic noise & panel crease depth)
+                        nr = Mathf.Clamp01(r * .26f + g * .12f);
+                        ng = Mathf.Clamp01(r * .74f + g * .22f);
+                        nb = Mathf.Clamp01(r * .48f + b * .18f);
+                    }
+                    else
+                    {
+                        // Commercial Fleet Metallic Glacier-Silver (clean neutral cool silver, zero green cast)
+                        float lum = r * .54f + g * .30f + b * .16f;
+                        float silver = Mathf.Clamp01(.24f + lum * 1.48f);
+                        nr = Mathf.Clamp01(silver * .96f);
+                        ng = Mathf.Clamp01(silver * .99f);
+                        nb = Mathf.Clamp01(silver * 1.04f);
+                    }
+                    pixels[row + x] = new Color32(
+                        (byte)Mathf.RoundToInt(nr * 255f),
+                        (byte)Mathf.RoundToInt(ng * 255f),
+                        (byte)Mathf.RoundToInt(nb * 255f),
+                        c.a);
+                }
+            }
+            tex.SetPixels32(pixels);
+            tex.Apply(true, true);
+            tex.filterMode = FilterMode.Trilinear;
+            tex.anisoLevel = 4;
+            cachedCoachworkMaps[key] = tex;
+            return tex;
+        }
+
         public void ApplyTrimVariant(int ticketIndex)
         {
             if (ticketIndex <= 0) return;
-            // Coachwork_Base.png is classic burgundy red (~0.38, 0.15, 0.16); channel-balanced
-            // multipliers shift painted sheetmetal cleanly into British Racing Emerald (#2) and
-            // Commercial Fleet Glacier-Silver (#3) while keeping tyres, steel rims, bumpers,
-            // chrome handles, and mirrors 100% authentic (never neon-tinted!).
-            Color coachTint = ticketIndex == 1
-                ? new Color(.42f, 1.62f, 1.32f, 1f)   // Car #2: Rich British Racing Emerald Clearcoat
-                : new Color(.72f, 1.88f, 2.02f, 1f);  // Car #3: Commercial Fleet Metallic Glacier-Silver Finish
             Color cabinTint = ticketIndex == 1
                 ? new Color(.92f, .94f, .96f, 1f)
                 : new Color(.86f, .88f, .90f, 1f);
@@ -239,7 +351,9 @@ namespace CarRepair
                 bool keepOriginalTrim = rn.StartsWith("Wheel", StringComparison.Ordinal) ||
                     rn.Contains("Bumper") || rn.Contains("Handle") || rn.Contains("Mirror") ||
                     rn.Contains("Grille") || rn.Contains("Wiper") || rn.Contains("Exhaust") ||
-                    rn.Contains("Plate") || rn.Contains("Lamp") || rn.Contains("Light");
+                    rn.Contains("Plate") || rn.Contains("Lamp") || rn.Contains("Light") ||
+                    rn.Contains("Latch") || rn.Contains("Lock") || rn.Contains("Striker") ||
+                    rn.Contains("Hinge") || rn.Contains("Glass") || rn.Contains("Chrome");
                 bool touched = false;
                 var dst = new Material[src.Length];
                 for (int i = 0; i < src.Length; i++)
@@ -252,10 +366,23 @@ namespace CarRepair
                     if (!map.TryGetValue(m, out var clone))
                     {
                         clone = new Material(m) { name = m.name + $" (Ticket {ticketIndex + 1})" };
-                        if (clone.HasProperty("_BaseColor"))
-                            clone.SetColor("_BaseColor", isCoach ? coachTint : cabinTint);
-                        if (isCoach && clone.HasProperty("_ClearCoatSmoothness"))
-                            clone.SetFloat("_ClearCoatSmoothness", .96f);
+                        if (isCoach)
+                        {
+                            Texture baseMap = clone.HasProperty("_BaseMap") ? clone.GetTexture("_BaseMap") : clone.mainTexture;
+                            Texture2D recolored = GetVariantCoachworkTexture(baseMap, ticketIndex);
+                            if (recolored)
+                            {
+                                if (clone.HasProperty("_BaseMap")) clone.SetTexture("_BaseMap", recolored);
+                                else clone.mainTexture = recolored;
+                                if (clone.HasProperty("_BaseColor")) clone.SetColor("_BaseColor", Color.white);
+                            }
+                            if (clone.HasProperty("_ClearCoatSmoothness"))
+                                clone.SetFloat("_ClearCoatSmoothness", .96f);
+                        }
+                        else if (clone.HasProperty("_BaseColor"))
+                        {
+                            clone.SetColor("_BaseColor", cabinTint);
+                        }
                         map[m] = clone;
                         variantMaterials.Add(clone);
                     }
@@ -264,6 +391,7 @@ namespace CarRepair
                 }
                 if (touched) r.sharedMaterials = dst;
             }
+            ApplyAuthenticHardwareFinishes();
         }
 
         void OnDestroy()
@@ -294,25 +422,25 @@ namespace CarRepair
 
 
         public Vector3 HoodPoint(Vector3 closed) =>
-            Point(HoodPivot + HoodSlide * (HoodDegrees / 62f) +
+            Point(HoodPivot + HoodSlide * (HoodDegrees / 78f) +
                   Quaternion.AngleAxis(-HoodDegrees, Vector3.right) * (closed - HoodPivot));
 
-        internal void SetHood(float degrees)
+        public void SetHood(float degrees)
         {
-            HoodDegrees = Mathf.Clamp(degrees, 0, 62);
-            var slide=HoodSlide*(HoodDegrees/62f);
+            HoodDegrees = Mathf.Clamp(degrees, 0, 78);
+            var slide=HoodSlide*(HoodDegrees/78f);
             Pose("HoodMoving",HoodPivot,Vector3.right,-HoodDegrees,slide);
             if(bonnetLip) bonnetLip.SetLocalPositionAndRotation(HoodPivot+slide,Quaternion.AngleAxis(-HoodDegrees,Vector3.right));
         }
         internal void ReleaseCatch(float fraction) =>
             Pose("HoodRelease", CatchTab, Vector3.right, 0, Vector3.forward * (.025f * Mathf.Clamp01(fraction)));
-        internal void SetStay(float fraction) =>
-            Pose("HoodPropRod", StayPivot, Vector3.left, 69.3771433f * Mathf.Clamp01(fraction), Vector3.zero);
+        public void SetStay(float fraction) =>
+            Pose("HoodPropRod", StayPivot, Vector3.left, 76.5f * Mathf.Clamp01(fraction), Vector3.zero);
 
         public Vector3 BootPoint(Vector3 closed) =>
             Point(BootPivot + Quaternion.AngleAxis(BootDegrees, Vector3.right) * (closed - BootPivot));
 
-        internal void SetBoot(float degrees)
+        public void SetBoot(float degrees)
         {
             BootDegrees = Mathf.Clamp(degrees, 0f, 56f);
             if (bindings.ContainsKey("BootMoving"))

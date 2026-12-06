@@ -16,6 +16,7 @@ namespace CarRepair
     public sealed class WorkshopHandInteractor : XRBaseInteractor
     {
         readonly RaycastHit[] gripPath=new RaycastHit[24];
+        readonly RaycastHit[] rayHits=new RaycastHit[16];
         readonly Collider[] nearby = new Collider[64];
         WorkshopPlayer player;
         Transform source;
@@ -50,7 +51,6 @@ namespace CarRepair
 
         internal void ShowReturn(WorkshopGrab item)
         {
-            if(player.ServicingFirstSedan) return;
             if (!returnLabel)
             {
                 returnLabel=WorkshopProps.Label(player.transform,"",Vector3.zero,.014f);
@@ -64,14 +64,15 @@ namespace CarRepair
                 returnLine.endWidth=.005f;
             }
             returnedItem=item;
-            returnUntil=Time.unscaledTime+5f;
+            returnUntil=Time.unscaledTime+1.8f;
             bool tool=player.IsBeltTool(item);
             bool atBelt=item.transform.parent==player.RatchetSlot || item.transform.parent==player.LampSlot;
             WorkshopLocale.Apply(returnLabel);
             returnLabel.text=tool
-                ? (player.RatchetTip.IsChildOf(item.transform) ? WorkshopLocale.Tr("Ratchet returned","棘轮扳手已归位") : WorkshopLocale.Tr("Lamp returned","检修灯已归位"))
-                    +"\n"+(atBelt ? WorkshopLocale.Tr("On your belt","已挂回腰带") : WorkshopLocale.Tr("On the tray","已放回托盘"))
-                : item.name+"\n"+WorkshopLocale.Tr("Back here","已归位此处");
+                ? (player.RatchetTip.IsChildOf(item.transform) ? WorkshopLocale.Tr("Ratchet holstered","棘轮已归位") : WorkshopLocale.Tr("Lamp holstered","检修灯已归位"))
+                    +" · "+(atBelt ? WorkshopLocale.Tr("Belt","腰带") : WorkshopLocale.Tr("Tray","托盘"))
+                : WorkshopMenuText.Display(item.name)+" · "+WorkshopLocale.Tr("Returned","已归位");
+            if (returnLine) returnLine.enabled = false;
             UpdateReturnCue();
         }
 
@@ -85,10 +86,9 @@ namespace CarRepair
             var head=player.Head;
             Vector3 local=head.InverseTransformPoint(returnedItem.transform.position);
             float side=Mathf.Abs(local.x)>.02f ? Mathf.Sign(local.x) : (left ? -1f : 1f);
-            Vector3 start=head.TransformPoint(new Vector3(side*.11f,Mathf.Clamp(local.y,-.11f,.09f),.39f));
+            Vector3 start=head.TransformPoint(new Vector3(side*.13f,-.13f,.46f));
             returnLabel.transform.SetPositionAndRotation(start,head.rotation);
-            returnLine.SetPosition(0,start-head.up*.023f);
-            returnLine.SetPosition(1,returnedItem.transform.position);
+            if (returnLine) returnLine.enabled = false;
         }
 
         LineRenderer ray, outline, menuRay;
@@ -102,6 +102,21 @@ namespace CarRepair
         Vector3 contact, previousFinger;
         bool remote, touched, blocked, wantSelect, gated = true, suppressTouch = true, awaitGrip, oldGrip, oldTrigger;
         float ratchetReleaseStart=float.NegativeInfinity;
+        float gatedSince;
+        float autoReleaseCooldownUntil;
+        bool suppressGrabUntilGripUp;
+        IXRInteractable lastAutoReleasedItem;
+
+        /// <summary>Called when a held part auto-snaps into its target seat (prevents ghost-regrabbing that same part while allowing instant tool switch!).</summary>
+        internal void NotifyAutoReleased(IXRInteractable item = null)
+        {
+            lastAutoReleasedItem = item;
+            autoReleaseCooldownUntil = Time.unscaledTime + .42f;
+            suppressGrabUntilGripUp = GripHeld;
+            wantSelect = false;
+            awaitGrip = false;
+            oldGrip = GripHeld;
+        }
         bool oldHelp, oldPanel, oldMenu, left, hasEverTracked;
         bool allowTrackedHold, menuInputArmed;
         float cueUntil, helpUntil;
@@ -115,7 +130,6 @@ namespace CarRepair
         internal bool TriggerHeld { get; private set; }
         public bool GripHeld { get; private set; }
         internal bool GripPressed { get; private set; }
-        internal bool EngineGripLatched { get; set; }
         public Ray AimRay
         {
             get
@@ -143,7 +157,7 @@ namespace CarRepair
             if (ratchetAttach && player && player.RatchetTip && interactable is Component comp &&
                 player.RatchetTip.IsChildOf(comp.transform))
                 return ratchetAttach;
-            if (toolAttach && (interactable is WorkshopGrab grab && grab.SprayGrip ||
+            if (toolAttach && (interactable is WorkshopGrab grab && (grab.SprayGrip || grab.UseAimAttach) ||
                 player && interactable is IXRSelectInteractable selectable && player.IsBeltTool(selectable)))
                 return toolAttach;
             return base.GetAttachTransform(interactable);
@@ -158,12 +172,16 @@ namespace CarRepair
             handedness = isLeft ? InteractorHandedness.Left : InteractorHandedness.Right;
             attachTransform = transform;
             toolAttach = WorkshopProps.Node(transform, "Tool aim attach", Vector3.zero).transform;
-            // Natural mechanic's ratchet palm grip: handle sits nestled inside the curled fingers (0, -0.025, 0.032),
-            // angled -48*side inward-forward so the chrome shank reaches cleanly forward into view while the wrist
-            // stays aligned with the real forearm and the deep socket (-Y) faces straight out of the palm!
+            // Align the ratchet on the exact same OpenXR aim basis (toolAttach) that works naturally for the wash gun:
+            // - A subtle +12 deg forward ergonomic tool pitch matches the real Quest controller's ~102 deg physical handle angle,
+            // - The rubber handle (+Z) runs straight along the real controller grip axis (+Y of toolAttach, out of the thumb web),
+            // - The deep socket (-Y) faces the palm (-X * side) and the reversing pawl (+Y) faces the back of the hand (+X * side),
+            // - Combined with WorkshopGlove's Euler(0, 90*side, 0), the virtual glove lands within 12 deg of the wash gun's wrist pose
+            //   — completely eliminating wrist twist or hand teleport!
             float handSide = isLeft ? -1f : 1f;
-            ratchetAttach = WorkshopProps.Node(transform, "Ratchet palm attach", new Vector3(0f, -.025f, .032f)).transform;
-            ratchetAttach.localRotation = Quaternion.Euler(0f, -48f * handSide, 0f);
+            ratchetAttach = WorkshopProps.Node(toolAttach, "Ratchet palm attach", Vector3.zero).transform;
+            ratchetAttach.localRotation = Quaternion.Euler(12f, 0f, 0f) *
+                Quaternion.Euler(0f, 0f, -90f * handSide) * Quaternion.Euler(0f, -90f * handSide, 0f);
             haptics = source.GetComponent<HapticImpulsePlayer>();
             keepSelectedTargetValid = true;
             glove = WorkshopGlove.Build(transform, left);
@@ -237,7 +255,9 @@ namespace CarRepair
         internal void Gate()
         {
             gated = true;
-            allowTrackedHold = false;
+            gatedSince = Time.unscaledTime;
+            // Preserve tracked grip across pause/resume so Hold-mode players who kept gripping never get locked by awaitGrip on release.
+            allowTrackedHold = Tracked && HoldsPart;
             suppressTouch = true;
             awaitGrip = HoldsPart;
             if (canvasPointer) canvasPointer.enableUIInteraction = false;
@@ -279,7 +299,7 @@ namespace CarRepair
                 // The pickup threshold should not be the release threshold. Turning
                 // against a stop can briefly ease the squeeze without letting go.
                 // A bent wrist at the Ashford's tight stays can ease the grip without opening the hand.
-                float releasePressure=player.ServicingFirstSedan ? .20f : .34f;
+                const float releasePressure = .34f;
                 grip=gripPress || gripPressure>(oldGrip ? releasePressure : .60f);
                 if(grip || !oldGrip) ratchetReleaseStart=float.NegativeInfinity;
                 else
@@ -301,7 +321,10 @@ namespace CarRepair
             if (!menuInputAvailable) menuInputArmed = false;
             else if (!trigger && !h && !b && !m) menuInputArmed = true;
             bool wasGated = gated;
-            if (tracked && !player.Suspended && (!grip || allowTrackedHold) && !trigger && !h && !b && !m && Stick.sqrMagnitude < .09f)
+            // Do not lock hand interactions just because of thumbstick drift or resting thumb;
+            // also auto-unblock after 0.35s so brief tracking hiccups never leave a hand "dead".
+            bool buttonsClear = (!grip || allowTrackedHold) && !trigger && !h && !b && !m;
+            if (tracked && !player.Suspended && (buttonsClear || Time.unscaledTime - gatedSince >= .35f))
             {
                 gated = false;
                 if (grip && allowTrackedHold) awaitGrip = false;
@@ -356,13 +379,14 @@ namespace CarRepair
                     if(hit) button.PointAt(trigger);
                     if(hit && menuClick)
                     {
+                        WorkshopAtmosphere.PlayUiClick();
                         Pulse(.10f,.035f);
                         button.Pressed?.Invoke();
                         hold=HoldsPart;
                     }
                 }
             }
-            else if (!accept || hold || EngineGripLatched)
+            else if (!accept || hold)
             {
                 candidate = null;
                 lastContact = null;
@@ -391,23 +415,36 @@ namespace CarRepair
                     hoveredRayButton = nextRayBtn;
                     hoveredRayButton?.RayHovered?.Invoke(true);
                 }
-                bool press = candidate is WorkshopPushButton;
-                bool remoteForceGrab = remote && candidate is WorkshopGrab droppedGrab && (droppedGrab.Dropped || droppedGrab.AllowRayGrab);
+                var pushBtn = candidate as WorkshopPushButton;
+                bool press = pushBtn != null;
+                bool remoteForceGrab = remote && !blocked && candidate is WorkshopGrab droppedGrab && (droppedGrab.Dropped || droppedGrab.AllowRayGrab);
                 if (!touched) suppressTouch = false;
-                bool touchEdge = touched && !suppressTouch && !ReferenceEquals(lastContact, candidate);
-                // A moving wrench can sweep its pawl past the resting opposite hand.
-                if(touchEdge && player.IsToolSwitch(candidate))
-                    touchEdge=Vector3.Dot(finger-previousFinger,(candidate.transform.position-previousFinger).normalized)>.0005f;
+                bool touchAllowed = press && pushBtn.AllowTouchActivate;
+                bool touchEdge = touchAllowed && touched && !suppressTouch && !ReferenceEquals(lastContact, candidate);
+                // Require intentional inward finger motion to prevent accidental brush-by presses.
+                if (touchEdge)
+                {
+                    float minApproach = player.IsToolSwitch(candidate) ? .0018f : .0012f;
+                    Vector3 move = finger - previousFinger;
+                    Vector3 toTarget = (candidate.transform.position - previousFinger);
+                    if (toTarget.sqrMagnitude > 1e-6f && Vector3.Dot(move, toTarget.normalized) <= minApproach)
+                        touchEdge = false;
+                }
                 lastContact = touched ? candidate : null;
-                if (!trigger && (!touched || !ReferenceEquals(candidate,pressedButton))) pressedButton = null;
-                if (remoteForceGrab && gripDown)
+                if (!trigger && (!press || !pushBtn.AllowGripActivate || !grip) && (!touched || !ReferenceEquals(candidate,pressedButton))) pressedButton = null;
+                if (!grip) suppressGrabUntilGripUp = false;
+                bool coolingSameItem = Time.unscaledTime < autoReleaseCooldownUntil &&
+                    (lastAutoReleasedItem == null || ReferenceEquals(candidate, lastAutoReleasedItem));
+                bool gripAllowed = !suppressGrabUntilGripUp && !coolingSameItem;
+                if (remoteForceGrab && gripDown && gripAllowed)
                 {
                     ((WorkshopGrab)candidate).BeginForcePull(this, player);
                     wantSelect = false;
                 }
                 else
                 {
-                    bool fire = press ? (triggerDown || touchEdge) && !ReferenceEquals(pressedButton,candidate) : gripDown;
+                    bool buttonInput = triggerDown || touchEdge || (press && pushBtn.AllowGripActivate && gripDown);
+                    bool fire = press ? buttonInput && !ReferenceEquals(pressedButton,candidate) : (gripDown && gripAllowed);
                     wantSelect = !hasSelection && candidate != null && fire;
                     if (wantSelect && press) pressedButton = candidate;
                     if (blocked && gripDown) Pulse(.12f,.085f);
@@ -416,7 +453,7 @@ namespace CarRepair
                 UpdateCue();
             }
             previousFinger=finger;
-            if (canvasPointer) canvasPointer.enableUIInteraction = !menuVisible && accept && !hold && !EngineGripLatched && candidate == null;
+            if (canvasPointer) canvasPointer.enableUIInteraction = !menuVisible && accept && !hold && candidate == null;
             var held = hold ? interactablesSelected[0] : null;
             var sprayGrip=(held as WorkshopGrab)?.SprayGrip;
             bool beltTool = held!=null && player.IsBeltTool(held);
@@ -429,8 +466,8 @@ namespace CarRepair
             glove.SprayPull = sprayGrip && TriggerHeld;
             glove.Pose(tracked, grip || hold, hold && !tool && !handle,
                 !hold && candidate is WorkshopPushButton, tracked && Down(thumbTouch), tracked && Down(indexTouch), Time.unscaledDeltaTime);
-            if (!tracked && hasEverTracked && (!player.ServicingFirstSedan || (device!=null && HoldsPart))) ShowTrackingHint();
-            else if (tracked && !player.ServicingFirstSedan && Time.unscaledTime < helpUntil)
+            if (!tracked && hasEverTracked) ShowTrackingHint();
+            else if (tracked && Time.unscaledTime < helpUntil)
             {
                 WorkshopLocale.Apply(prompt);
                 PutPrompt(left ? WorkshopLocale.Tr("X  •  Help", "X 键 • 提示") : WorkshopLocale.Tr("A  •  Help", "A 键 • 提示"),
@@ -448,55 +485,108 @@ namespace CarRepair
             Vector3 palm = transform.position;
             Vector3 finger = transform.TransformPoint(new Vector3(left ? .026f : -.026f, -.012f, .111f));
             float best = float.PositiveInfinity;
-            int count = Physics.OverlapSphereNonAlloc((palm + finger) * .5f, .144f, nearby,
+            int count = Physics.OverlapSphereNonAlloc((palm + finger) * .5f, .185f, nearby,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
             for (int i = 0; i < count; ++i)
             {
                 Collider col = nearby[i];
                 if (!interactionManager.TryGetInteractableForCollider(col, out var target) || !player.Accepts(target)) continue;
-                bool button = target is WorkshopPushButton;
+                var pushBtn = target as WorkshopPushButton;
+                bool button = pushBtn != null;
                 if (!(target is IXRSelectInteractable selectable)) continue;
                 Vector3 probe = button ? finger : palm;
                 bool supportsClosest = !(col is MeshCollider meshCol) || meshCol.convex;
                 Vector3 point = supportsClosest ? col.ClosestPoint(probe) : col.bounds.ClosestPoint(probe);
                 float distance = Vector3.Distance(point, probe);
-                if (distance > (button ? .055f : .083f)) continue;
+                if (distance > (button ? .075f : .115f)) continue;
                 bool isStowedBelt = player.IsBeltTool(selectable) &&
                     (target.transform.parent == player.RatchetSlot || target.transform.parent == player.LampSlot);
-                if(player.IsBeltTool(selectable) && !ClearGripPath(target.transform.position,palm)) continue;
+                // Only guard dropped/tabletop belt tools against grabbing through solid car/table surfaces;
+                // tools holstered on the player's own waist belt must always remain grabbable even when leaning near the car.
+                if (player.IsBeltTool(selectable) && !isStowedBelt && !ClearGripPath(target.transform.position, palm)) continue;
                 float score = distance;
                 // Prefer car parts/wash gun/buttons slightly over waist-stowed belt tools when reaching near waist height.
-                if (isStowedBelt) score += .026f;
+                if (isStowedBelt) score += .032f;
                 bool locked = !selectable.IsSelectableBy(this);
                 if (locked) score += 1f;
                 // The small thumb lever overlaps the ratchet body. Approach it with the opposite index finger.
-                if (button && distance <= .011f) score -= .02f;
+                if (button && pushBtn.AllowTouchActivate && distance <= .014f) score -= .02f;
                 if (score >= best) continue;
                 best = score;
                 candidate = target;
                 candidateShape = col;
                 contact = point;
-                touched = button && distance <= .011f;
+                touched = button && pushBtn.AllowTouchActivate && distance <= .014f;
                 blocked = locked;
             }
-            if (candidate != null) return;
-            var aim = AimRay;
-            if (Physics.Raycast(aim,out var hit,4.5f,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Collide) &&
-                interactionManager.TryGetInteractableForCollider(hit.collider, out var pointed) &&
-                player.Accepts(pointed) && !player.IsToolSwitch(pointed))
+            Collider blockedFallbackShape = null;
+            IXRInteractable blockedFallback = null;
+            Vector3 blockedFallbackContact = Vector3.zero;
+            if (candidate != null)
             {
-                bool isButton = pointed is WorkshopPushButton pb && hit.distance <= pb.MaxRayDistance;
-                bool isDropped = pointed is WorkshopGrab droppedHit &&
-                    (droppedHit.Dropped || (droppedHit.AllowRayGrab && hit.distance <= droppedHit.MaxRayGrabDistance)) &&
-                    droppedHit.IsSelectableBy((IXRSelectInteractor)this);
-                if (isButton || isDropped)
+                if (!blocked) return;
+                // Keep a nearby locked part as fallback, but still allow rays to pick unlocked latches/buttons/parts past it.
+                blockedFallback = candidate;
+                blockedFallbackShape = candidateShape;
+                blockedFallbackContact = contact;
+                candidate = null;
+                candidateShape = null;
+                blocked = false;
+                touched = false;
+            }
+            var aim = AimRay;
+            int rayCount = Physics.RaycastNonAlloc(aim, rayHits, 4.5f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
+            if (rayCount > 0)
+            {
+                // Sort by distance so closest physical blocker wins while skipping non-ray MechanicalGrip shells
+                // and the invisible AshfordServiceCar walk-only chassis proxy box.
+                for (int i = 1; i < rayCount; i++)
                 {
-                    candidate = pointed;
-                    contact = hit.point;
-                    remote = true;
-                    ray.SetPosition(0, finger);
-                    ray.SetPosition(1, contact);
-                    return;
+                    var key = rayHits[i];
+                    int j = i - 1;
+                    while (j >= 0 && rayHits[j].distance > key.distance) { rayHits[j + 1] = rayHits[j]; j--; }
+                    rayHits[j + 1] = key;
+                }
+                for (int i = 0; i < rayCount; i++)
+                {
+                    var hit = rayHits[i];
+                    if (interactionManager.TryGetInteractableForCollider(hit.collider, out var pointed))
+                    {
+                        if (pointed is MechanicalGrip) continue;
+                        if (player.Accepts(pointed) && !player.IsToolSwitch(pointed))
+                        {
+                            bool isButton = pointed is WorkshopPushButton pb && hit.distance <= pb.MaxRayDistance;
+                            if (isButton)
+                            {
+                                candidate = pointed;
+                                contact = hit.point;
+                                remote = true;
+                                ray.SetPosition(0, finger);
+                                ray.SetPosition(1, contact);
+                                return;
+                            }
+                            if (pointed is WorkshopGrab grabHit &&
+                                (grabHit.Dropped || (grabHit.AllowRayGrab && hit.distance <= grabHit.MaxRayGrabDistance)))
+                            {
+                                if (grabHit.IsSelectableBy((IXRSelectInteractor)this))
+                                {
+                                    candidate = pointed;
+                                    contact = hit.point;
+                                    remote = true;
+                                    ray.SetPosition(0, finger);
+                                    ray.SetPosition(1, contact);
+                                    return;
+                                }
+                                if (!string.IsNullOrEmpty(grabHit.LockedPrompt) && blockedFallback == null)
+                                {
+                                    blockedFallback = pointed;
+                                    blockedFallbackContact = hit.point;
+                                }
+                            }
+                        }
+                    }
+                    // Solid colliders on AshfordServiceCar or its body shell children are walk/visual proxies; never let them block rays into the bay/cabin/wheel-well/trunk.
+                    if (!hit.collider.isTrigger && !hit.collider.GetComponentInParent<AshfordServiceCar>()) break;
                 }
             }
             // Magnetic aim-assist for dropped tools on the floor/bench (up to 4.5 m, no bending over!).
@@ -523,6 +613,15 @@ namespace CarRepair
                 remote = true;
                 ray.SetPosition(0, finger);
                 ray.SetPosition(1, contact);
+                return;
+            }
+            if (blockedFallback != null)
+            {
+                candidate = blockedFallback;
+                candidateShape = blockedFallbackShape;
+                contact = blockedFallbackContact;
+                remote = blockedFallbackShape == null;
+                blocked = true;
             }
         }
 
@@ -581,7 +680,7 @@ namespace CarRepair
             bool remoteForcePull = remote && candidate is WorkshopGrab g && (g.Dropped || g.AllowRayGrab);
             string customBtnPrompt = candidate is WorkshopPushButton pbPrompt ? pbPrompt.PromptProvider?.Invoke() : null;
             bool hasCustomPrompt = !string.IsNullOrEmpty(customBtnPrompt);
-            if (candidate == null || (player.ServicingFirstSedan && !remoteForcePull && !hasCustomPrompt))
+            if (candidate == null)
             {
                 ClearCue();
                 return;
@@ -593,27 +692,26 @@ namespace CarRepair
             if (!ReferenceEquals(candidate, lastPrompt))
             {
                 lastPrompt = candidate;
-                cueUntil = Time.unscaledTime + (remoteForcePull || hasCustomPrompt ? 4f : 1.8f);
+                cueUntil = Time.unscaledTime + (remoteForcePull || hasCustomPrompt ? 4f : 2.6f);
             }
             else if (hasCustomPrompt && remote)
             {
                 cueUntil = Time.unscaledTime + .5f;
             }
             if (!remoteForcePull && !hasCustomPrompt && Time.unscaledTime > cueUntil) { prompt.gameObject.SetActive(false); gripDiagram.gameObject.SetActive(false); return; }
-            bool button = candidate is WorkshopPushButton;
+            var pushPromptBtn = candidate as WorkshopPushButton;
+            bool button = pushPromptBtn != null;
             string label = hasCustomPrompt ? customBtnPrompt
                 : remoteForcePull
-                    ? WorkshopLocale.Tr("Grip  •  Pull to hand", "侧握键  •  隔空拿取")
-                    : button ? (remote ? WorkshopLocale.Tr("Trigger", "扳机") : WorkshopLocale.Tr("Touch", "轻触"))
-                    : (left ? WorkshopLocale.Tr("L  •  Grip", "左 • 侧握键") : WorkshopLocale.Tr("Grip  •  R", "侧握键 • 右"));
+                    ? WorkshopLocale.Tr("Grip · Pull", "侧握键 · 隔空拿取")
+                    : button ? (pushPromptBtn.AllowGripActivate
+                        ? WorkshopLocale.Tr("Grip / Trigger", "侧握 / 扳机")
+                        : (remote || !pushPromptBtn.AllowTouchActivate ? WorkshopLocale.Tr("Trigger", "扳机") : WorkshopLocale.Tr("Touch / Trigger", "轻触 / 扳机")))
+                    : WorkshopLocale.Tr("Grip", "侧握键抓取");
             WorkshopLocale.Apply(prompt);
-            PutPrompt(label, transform.position + Vector3.up * .073f);
-            gripDiagram.gameObject.SetActive(!button && !remoteForcePull);
-            if (!button && !remoteForcePull)
-            {
-                gripDiagram.position = prompt.transform.position + prompt.transform.right * (left ? -.052f : .052f);
-                gripDiagram.rotation = prompt.transform.rotation * Quaternion.Euler(-5,left ? 70 : -70,0);
-            }
+            PutPrompt(label, transform.position + Vector3.up * .068f);
+            // Keep view uncluttered: hide the bulky 3D floating controller diagram during normal gameplay.
+            gripDiagram.gameObject.SetActive(false);
         }
 
         void OutlineGrip()

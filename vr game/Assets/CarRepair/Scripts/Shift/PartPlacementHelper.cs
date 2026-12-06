@@ -11,52 +11,100 @@ namespace CarRepair
     /// </summary>
     internal static class PartPlacementHelper
     {
-        /// <summary>True when a world point lies over any part of the rolling tool cart (with generous 28cm halo) or near the shop scrap bin.</summary>
-        public static bool IsNearCartOrBin(WorkshopShift shift, Vector3 worldPos)
+        /// <summary>Computes the visual bounds center of a grabbable part so oversized parts with offset pivots still snap accurately.</summary>
+        public static Vector3 GetVisualCenter(WorkshopGrab grab)
         {
-            if (!shift) return false;
-            if (shift.Cart)
+            if (!grab) return Vector3.zero;
+            var renderers = grab.GetComponentsInChildren<Renderer>(false);
+            bool hasBounds = false;
+            Bounds combined = default;
+            for (int i = 0; i < renderers.Length; i++)
             {
-                var counter = shift.Cart.Find("Counter");
-                var box = counter ? counter.GetComponent<BoxCollider>() : null;
-                if (box)
-                {
-                    Vector3 local = shift.Cart.InverseTransformPoint(worldPos);
-                    if (Mathf.Abs(local.x) <= .64f && Mathf.Abs(local.z) <= .88f && local.y >= .52f && local.y <= 1.48f)
-                        return true;
-                }
-                else if (Vector3.Distance(worldPos, shift.Cart.position + Vector3.up * .85f) < .75f)
-                {
-                    return true;
-                }
+                var r = renderers[i];
+                if (!r || r is LineRenderer || r is ParticleSystemRenderer) continue;
+                if (!hasBounds) { combined = r.bounds; hasBounds = true; }
+                else combined.Encapsulate(r.bounds);
             }
-            // Also accept dropping old parts into/above the shop's USED PARTS / ScrapBin!
-            var props = shift.Cart ? shift.Cart.parent : null;
+            return hasBounds ? combined.center : grab.transform.position;
+        }
+
+        /// <summary>Shortest distance from either the part's pivot OR its rendered visual center to a target mount point.</summary>
+        public static float PartDistanceTo(WorkshopGrab grab, Vector3 targetWorldPos)
+        {
+            if (!grab) return float.MaxValue;
+            float dPivot = Vector3.Distance(grab.transform.position, targetWorldPos);
+            float dCenter = Vector3.Distance(GetVisualCenter(grab), targetWorldPos);
+            return Mathf.Min(dPivot, dCenter);
+        }
+
+        public static bool IsNearScrapBin(WorkshopShift shift, Vector3 worldPos, out Transform binRoot)
+        {
+            binRoot = null;
+            if (!shift || !shift.Cart) return false;
+            var props = shift.Cart.parent;
             var scrap = props && props.parent ? props.parent.Find("ScrapBin") : null;
             if (scrap && Vector3.Distance(Vector3.ProjectOnPlane(worldPos - scrap.position, Vector3.up), Vector3.zero) < .52f &&
                 worldPos.y >= .20f && worldPos.y <= 1.45f)
+            {
+                binRoot = scrap;
                 return true;
+            }
             return false;
         }
 
+        public static bool IsNearCartOnly(WorkshopShift shift, Vector3 worldPos)
+        {
+            if (!shift || !shift.Cart) return false;
+            var counter = shift.Cart.Find("Counter");
+            var box = counter ? counter.GetComponent<BoxCollider>() : null;
+            if (box)
+            {
+                Vector3 local = shift.Cart.InverseTransformPoint(worldPos);
+                if (Mathf.Abs(local.x) <= .64f && Mathf.Abs(local.z) <= .88f && local.y >= .52f && local.y <= 1.48f)
+                    return true;
+            }
+            else if (Vector3.Distance(worldPos, shift.Cart.position + Vector3.up * .85f) < .75f)
+            {
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>True when a world point lies over any part of the rolling tool cart (with generous 28cm halo) or near the shop scrap bin.</summary>
+        public static bool IsNearCartOrBin(WorkshopShift shift, Vector3 worldPos)
+            => IsNearCartOnly(shift, worldPos) || IsNearScrapBin(shift, worldPos, out _);
+
         /// <summary>
         /// Releases an ALREADY-EXTRACTED old/removed part or trim cover:
-        /// - If near ANY part of the rolling cart or scrap bin -> neatly docks onto cartSlot;
-        /// - Otherwise -> rests physically where released via DropFreely (seat, floor, fender, or hand-swap!) with 4.5m Force-Pull active!
-        /// NEVER teleports the part back inside the car!
+        /// - Discardable scrap dropped over ScrapBin -> settles inside the scrap bin!
+        /// - Near rolling cart -> neatly docks onto cartSlot;
+        /// - Otherwise -> rests physically where released via DropFreely with 4.5m Force-Pull active!
         /// </summary>
         public static void ReleaseExtractedPart(WorkshopShift shift, WorkshopGrab grab, Transform cartSlot,
-            Quaternion? slotLocalRot = null, Action onSettledOnCart = null)
+            Quaternion? slotLocalRot = null, Action onSettledOnCart = null, bool allowScrapBin = true)
         {
             if (!grab) return;
             Quaternion rot = slotLocalRot ?? Quaternion.identity;
             if (cartSlot)
                 grab.ReturnHome = g => { if (cartSlot) g.Dock(cartSlot, Vector3.zero, rot); };
 
-            if (cartSlot && IsNearCartOrBin(shift, grab.transform.position))
+            if (allowScrapBin && IsNearScrapBin(shift, grab.transform.position, out var binRoot))
+            {
+                var binSlot = binRoot.Find("__ScrapRestSlot");
+                if (!binSlot)
+                    binSlot = WorkshopProps.Node(binRoot, "__ScrapRestSlot", new Vector3(0f, .42f, 0f)).transform;
+                grab.Dock(binSlot, Vector3.zero, rot);
+                if (shift && shift.Player) shift.Player.Pulse(binSlot, .26f, .045f);
+                WorkshopAtmosphere.PlayHoodClunk();
+                onSettledOnCart?.Invoke();
+                return;
+            }
+
+            // Zero-crouch UX: whenever a dedicated cartSlot exists, releasing a removed part or tool anywhere smoothly settles it into its cart slot!
+            if (cartSlot)
             {
                 grab.Dock(cartSlot, Vector3.zero, rot);
-                if (shift && shift.Player) shift.Player.Pulse(cartSlot, .24f, .04f);
+                if (shift && shift.Player) shift.Player.Pulse(cartSlot, .22f, .035f);
                 WorkshopAtmosphere.PlayUiClick();
                 onSettledOnCart?.Invoke();
             }
@@ -82,7 +130,8 @@ namespace CarRepair
             if (cartSlot)
                 grab.ReturnHome = g => { if (cartSlot) g.Dock(cartSlot, Vector3.zero, cRot); };
 
-            if (targetSeat && Vector3.Distance(grab.transform.position, targetSeat.position) <= snapRadius)
+            float effectiveSnap = Mathf.Max(snapRadius, .34f);
+            if (targetSeat && PartDistanceTo(grab, targetSeat.position) <= effectiveSnap)
             {
                 if (canInstall == null || canInstall())
                 {
@@ -94,9 +143,12 @@ namespace CarRepair
                 onBlocked?.Invoke();
             }
 
-            if (cartSlot && IsNearCartOrBin(shift, grab.transform.position))
+            // Zero-crouch UX: if not yet eligible or released away from vehicle seat, return smoothly to its cart slot!
+            if (cartSlot)
             {
                 grab.Dock(cartSlot, Vector3.zero, cRot);
+                if (shift && shift.Player) shift.Player.Pulse(cartSlot, .18f, .03f);
+                WorkshopAtmosphere.PlayUiClick();
             }
             else
             {
@@ -108,6 +160,11 @@ namespace CarRepair
 
         static void EnsureSafePhysicalCollider(WorkshopGrab grab)
         {
+            if (grab.DynamicDropCollider)
+            {
+                grab.DynamicDropCollider.enabled = true;
+                return;
+            }
             // Trigger-only colliders would fall through the floor if rigidbody gravity activates; ensure non-trigger solid box exists.
             foreach (var col in grab.GetComponentsInChildren<Collider>())
                 if (col && col.enabled && !col.isTrigger) return;
@@ -119,6 +176,7 @@ namespace CarRepair
                 solid.size = Vector3.Max(trigger.size * .85f, new Vector3(.04f, .025f, .04f));
             }
             else solid.size = new Vector3(.08f, .04f, .08f);
+            grab.DynamicDropCollider = solid;
         }
     }
 
@@ -143,15 +201,16 @@ namespace CarRepair
                     if (!mf || !mf.sharedMesh) continue;
                     var child = WorkshopProps.Node(root.transform, mf.name + "_ghost", Vector3.zero);
                     child.layer = 2;
-                    var rel = visualTemplate.InverseTransformPoint(mf.transform.position);
-                    var relRot = Quaternion.Inverse(visualTemplate.rotation) * mf.transform.rotation;
-                    child.transform.SetLocalPositionAndRotation(rel, relRot);
-                    Vector3 ls = mf.transform.lossyScale;
-                    Vector3 ts = visualTemplate.lossyScale;
+                    var m = visualTemplate.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                    Vector3 x = m.GetColumn(0), y = m.GetColumn(1), z = m.GetColumn(2);
+                    Quaternion relRot = z.sqrMagnitude > 1e-8f && y.sqrMagnitude > 1e-8f
+                        ? Quaternion.LookRotation(z, y)
+                        : Quaternion.identity;
+                    child.transform.SetLocalPositionAndRotation(m.GetColumn(3), relRot);
                     child.transform.localScale = new Vector3(
-                        Mathf.Abs(ts.x) > 1e-4f ? ls.x / ts.x : ls.x,
-                        Mathf.Abs(ts.y) > 1e-4f ? ls.y / ts.y : ls.y,
-                        Mathf.Abs(ts.z) > 1e-4f ? ls.z / ts.z : ls.z);
+                        (m.determinant < 0f ? -1f : 1f) * x.magnitude,
+                        y.magnitude,
+                        z.magnitude);
                     child.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
                     var mr = child.AddComponent<MeshRenderer>();
                     mr.shadowCastingMode = ShadowCastingMode.Off;

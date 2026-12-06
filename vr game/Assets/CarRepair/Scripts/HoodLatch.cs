@@ -1,18 +1,11 @@
 using UnityEngine;
-using UnityEngine.XR.Interaction.Toolkit;
-using UnityEngine.XR.Interaction.Toolkit.Interactables;
 
 namespace CarRepair
 {
-    [DisallowMultipleComponent]
-    public sealed class HoodLatch : XRSimpleInteractable
+    /// <summary>Legacy prefab compatibility stub (preserves serialized GUID on ServiceSedan.prefab without runtime overhead).</summary>
+    [AddComponentMenu(""), DisallowMultipleComponent]
+    public sealed class HoodLatch : MonoBehaviour
     {
-        [SerializeField] ServiceVehicle vehicle;
-
-        protected override void OnSelectEntered(SelectEnterEventArgs args)
-        {
-            base.OnSelectEntered(args);
-            if (vehicle != null) vehicle.SetHoodOpen(!vehicle.IsHoodOpen);
-        }
+        void Awake() => enabled = false;
     }
 }

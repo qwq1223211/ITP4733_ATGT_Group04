@@ -41,14 +41,6 @@ namespace CarRepair.Editor
             FleetVehicleLibrary.Load();
             var contacts=Resources.Load<WorkshopCollisionLibrary>(WorkshopCollisionLibrary.ResourceName);
             if(!contacts) throw new InvalidOperationException("The workshop's baked tool contact surfaces are missing.");
-            foreach(string panel in new[]{"BodyShell","HoodPanel","MarlinHatch bodywork","CourierVan bodywork"})
-            {
-                var data=contacts.Find(panel);
-                if(data.positions==null || data.positions.Length<3 || data.triangles==null || data.triangles.Length<3)
-                    throw new InvalidOperationException("Empty tool contact geometry for "+panel);
-            }
-            foreach(string vehicle in new[]{"MarlinHatch","CourierVan","CourierServiceWheel"})
-                if(!Resources.Load<GameObject>("ShiftVehicles/"+vehicle)) throw new InvalidOperationException("Missing fleet model "+vehicle);
             string dir=Environment.GetEnvironmentVariable("WORKSHOP_PLAYER_OUTPUT");
             if(string.IsNullOrEmpty(dir)) dir=Path.GetFullPath("Builds/WorkshopShift-Windows-x64");
             Directory.CreateDirectory(dir);

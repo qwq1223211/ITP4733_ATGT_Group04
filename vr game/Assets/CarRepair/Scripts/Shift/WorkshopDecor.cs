@@ -285,11 +285,10 @@ namespace CarRepair
         void ToggleRadio()
         {
             radioOn = !radioOn;
-            WorkshopAtmosphere.PlayUiClick();
             if (radioDialRenderer) radioDialRenderer.sharedMaterial = WorkshopProps.Finish(radioOn ? Amber : Slate);
             if (radioAudio)
             {
-                if (radioOn && WorkshopAtmosphere.SoundEnabled) radioAudio.Play();
+                if (radioOn && WorkshopAtmosphere.SoundEnabled && !(shop && shop.Paused)) radioAudio.Play();
                 else radioAudio.Stop();
             }
             RefreshLocale();
@@ -352,6 +351,7 @@ namespace CarRepair
         {
             if (priceBoardText)
             {
+                WorkshopLocale.Apply(priceBoardText);
                 var run = shop ? shop.Run : null;
                 string c0 = run != null && run.HasDelivered(0) ? "✓" : "○";
                 string c1 = run != null && run.HasDelivered(1) ? "✓" : "○";
@@ -360,11 +360,12 @@ namespace CarRepair
                 int up = run != null ? run.UpgradedCount : 0;
                 int done = run != null ? run.CompletedCount : 0;
                 priceBoardText.text = WorkshopLocale.Tr(
-                    $"ASHFORD GARAGE · SHIFT GOALS\n{c0} Sedan $420   {c1} Hatch $340   {c2} Van $380\n\nCars {done}/3   Earned ${earned}/$1000   Upgrades {up}/2",
-                    $"阿什福德车库 · 今日班次目标\n{c0} 轿车 $420   {c1} 两厢 $340   {c2} 货车 $380\n\n修车 {done}/3   营收 ${earned}/$1000   升级 {up}/2");
+                    $"ASHFORD GARAGE · SHIFT GOALS\n{c0} Sedan ${ShiftRun.BasePayouts[0]}   {c1} Executive ${ShiftRun.BasePayouts[1]}   {c2} Fleet ${ShiftRun.BasePayouts[2]}\n\nCars {done}/3   Earned ${earned}/${ShiftRun.RevenueGoalTarget}   Upgrades {up}/{ShiftRun.UpgradeGoalTarget}",
+                    $"阿什福德车库 · 今日班次目标\n{c0} 经典轿车 ${ShiftRun.BasePayouts[0]}   {c1} 行政版 ${ShiftRun.BasePayouts[1]}   {c2} 商用版 ${ShiftRun.BasePayouts[2]}\n\n修车 {done}/3   营收 ${earned}/${ShiftRun.RevenueGoalTarget}   升级 {up}/{ShiftRun.UpgradeGoalTarget}");
             }
             if (radioTag)
             {
+                WorkshopLocale.Apply(radioTag);
                 radioTag.text = radioOn
                     ? WorkshopLocale.Tr("RADIO ON", "收音机：开")
                     : WorkshopLocale.Tr("RADIO OFF", "收音机：关");
@@ -385,8 +386,9 @@ namespace CarRepair
             }
             if (radioAudio && radioOn)
             {
-                if (!WorkshopAtmosphere.SoundEnabled && radioAudio.isPlaying) radioAudio.Pause();
-                else if (WorkshopAtmosphere.SoundEnabled && !radioAudio.isPlaying) radioAudio.Play();
+                bool shouldPlay = WorkshopAtmosphere.SoundEnabled && !(shop && shop.Paused);
+                if (!shouldPlay && radioAudio.isPlaying) radioAudio.Pause();
+                else if (shouldPlay && !radioAudio.isPlaying) radioAudio.Play();
             }
         }
 

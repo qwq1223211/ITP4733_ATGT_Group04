@@ -10,6 +10,7 @@ namespace CarRepair
 
         void Play(AudioClip clip)
         {
+            if (!WorkshopAtmosphere.SoundEnabled) return;
             if (source == null) source = GetComponent<AudioSource>();
             if (clip != null && source.isActiveAndEnabled) source.PlayOneShot(clip);
         }

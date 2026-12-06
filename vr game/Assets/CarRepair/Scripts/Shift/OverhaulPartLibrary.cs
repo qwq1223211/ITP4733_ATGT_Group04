@@ -48,6 +48,25 @@ namespace CarRepair
         public static Material DashAmberGlow => ExtraMat("DashAmberGlow", new Color32(246, 174, 46, 255), .0f, .5f, new Color(1.3f, .76f, .14f));
         public static Material DashGreenGlow => ExtraMat("DashGreenGlow", new Color32(72, 224, 132, 255), .0f, .5f, new Color(.22f, 1.2f, .46f));
         public static Material DashOffMat => ExtraMat("DashOff", new Color32(28, 32, 34, 255), .05f, .30f);
+        public static Material ScreenOledMat => ExtraMat("ScreenOled", new Color32(14, 20, 26, 255), .08f, .24f);
+        public static Material BezelCncMat => ExtraMat("BezelCnc", new Color32(36, 42, 48, 255), .62f, .64f);
+        public static Material SignCyanGlow => ExtraMat("SignCyanGlow", new Color32(52, 224, 242, 255), .12f, .60f, new Color(.22f, 1.35f, 1.50f));
+        public static Material SignGoldGlow => ExtraMat("SignGoldGlow", new Color32(248, 198, 82, 255), .45f, .65f, new Color(1.35f, .96f, .32f));
+
+        public static GameObject SpawnUiHardware(string assetName, Transform parent, Vector3 localPos = default,
+            Quaternion? localRot = null, float uniformScale = 1f, bool castShadows = true)
+        {
+            var prefab = Resources.Load<GameObject>("WorkshopUI/" + assetName);
+            if (!prefab) return null;
+            var go = Object.Instantiate(prefab, parent, false);
+            go.name = assetName;
+            go.transform.localPosition = localPos;
+            go.transform.localRotation = localRot ?? Quaternion.identity;
+            go.transform.localScale = Vector3.one * uniformScale;
+            ApplyPbrMaterials(go, castShadows);
+            StripColliders(go);
+            return go;
+        }
 
         /// <summary>
         /// Instantiates a Blender FBX asset from Resources/OverhaulParts/<assetName>, strips stray colliders,
@@ -104,6 +123,10 @@ namespace CarRepair
             if (name.Contains("MicrofiberCloth")) return MicrofiberClothMat;
             if (name.Contains("TrimVinyl")) return TrimVinylMat;
             if (name.Contains("GreenZone")) return GreenZoneMat;
+            if (name.Contains("ScreenGlass")) return ScreenOledMat;
+            if (name.Contains("BezelAnodized")) return BezelCncMat;
+            if (name.Contains("SignNeonCyan")) return SignCyanGlow;
+            if (name.Contains("SignBacklitGold") || name.Contains("TitaniumGold")) return SignGoldGlow;
             return fallback ? fallback : WorkshopToolModels.DarkGunmetal;
         }
 
